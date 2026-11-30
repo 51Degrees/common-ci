@@ -92,6 +92,10 @@ or was approved by a member of the 51Degrees Github organisation.
 If one or more reviewers have been assigned to the PR, then the PR will only
 be included if all reviewers have approved.
 
+A PR into `main`, or into the repository's default branch, is never valid,
+whatever its draft, review or author state. The script logs that it skipped
+the PR because a person needs to merge it.
+
 ## Get Target Branch
 **Script: `get-target-branch.ps1`**
 
@@ -129,6 +133,8 @@ Checks if there are any changes in the repo. If there are then a non-zero exit c
 Completes the pull request with the id provided.
 
 Given a branch, it refuses a pull request into any other branch, so the nightly never merges into the default branch of a repository that takes changes through `rc`. A dry run merges nothing either way.
+
+It never merges a pull request into `main`, or into the repository's default branch, and writes a warning that a person needs to merge it. That holds for a pull request whose id was given by hand, which `get-pull-requests.ps1` never checks.
 
 ## Package Update Required?
 **Script: `package-update-required.ps1`**

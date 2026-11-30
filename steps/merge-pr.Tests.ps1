@@ -6,10 +6,10 @@
 BeforeAll {
     $script:Step = Join-Path $PSScriptRoot 'merge-pr.ps1'
 
-    # The pull request `gh` answers for. Global, because the step calls `gh`
-    # from its own script scope.
-    function Set-PullRequest ([string]$Base) {
-        $global:MergePrTest = @{ Base = $Base; Merged = $false }
+    # The pull request `gh` answers for, and the repository's default branch.
+    # Global, because the step calls `gh` from its own script scope.
+    function Set-PullRequest ([string]$Base, [string]$Default = 'main') {
+        $global:MergePrTest = @{ Base = $Base; Default = $Default; Merged = $false }
     }
 
     function gh {
@@ -17,6 +17,9 @@ BeforeAll {
         if ($args[0] -eq 'pr' -and $args[1] -eq 'view') {
             return '{"number":7,"headRefName":"update-submodules/' + $test.Base +
                 '","baseRefName":"' + $test.Base + '","title":"Update submodules"}'
+        }
+        if ($args[0] -eq 'api' -and $args[1] -eq 'repos/org/demo') {
+            return '{"default_branch":"' + $test.Default + '"}'
         }
         if ($args[0] -eq 'api' -and $args[1] -eq '/repos/org/demo/pulls/7/merge') {
             $test.Merged = $true
@@ -58,9 +61,30 @@ Describe 'merge-pr.ps1' {
     }
 
     It 'merges as before when it is not told the branch' {
-        Set-PullRequest -Base main
+        Set-PullRequest -Base rc
         (Invoke-Step @{}).ExitCode | Should -Be 0
         $global:MergePrTest.Merged | Should -BeTrue
+    }
+
+    It 'never merges a pull request into main, even when main is the branch it works on' {
+        Set-PullRequest -Base main
+        $result = Invoke-Step @{ Branch = 'main' }
+        $result.ExitCode | Should -Be 0
+        $result.Output | Should -Match "merges into 'main', which needs a person to merge it"
+        $global:MergePrTest.Merged | Should -BeFalse
+    }
+
+    It 'never merges a pull request into main when it is not told the branch' {
+        Set-PullRequest -Base main
+        (Invoke-Step @{}).Output | Should -Match 'needs a person to merge it'
+        $global:MergePrTest.Merged | Should -BeFalse
+    }
+
+    It 'never merges a pull request into the default branch when that is not main' {
+        Set-PullRequest -Base master -Default master
+        $result = Invoke-Step @{ Branch = 'master' }
+        $result.Output | Should -Match "merges into 'master', which needs a person to merge it"
+        $global:MergePrTest.Merged | Should -BeFalse
     }
 
     It 'merges nothing on a dry run, whatever the branch' {

@@ -29,8 +29,16 @@ if ((gh pr list -H $from -B $to --json number --jq length) -lt 1) {
     $pr = gh pr create -H $from -B $to -t $Title -b $Title
     Write-Host $pr
     if ($AutoMerge) {
-        Write-Host "Enabling auto-merge..."
-        gh pr merge --auto --squash $pr
+        # A person merges every pull request into main or into the
+        # repository's default branch.
+        $base = gh pr view $pr --json baseRefName --jq .baseRefName
+        $default = gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+        if (@('main', $default) -ccontains $base) {
+            Write-Host "Not enabling auto-merge, because the pull request merges into '$base', which needs a person to merge it"
+        } else {
+            Write-Host "Enabling auto-merge..."
+            gh pr merge --auto --squash $pr
+        }
     }
 } else {
     Write-Host 'PR already exists'

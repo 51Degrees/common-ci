@@ -9,13 +9,24 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 $Collaborators = gh api /repos/$OrgName/$RepoName/collaborators | ConvertFrom-Json
 
+# A person merges every pull request into main or into the repository's
+# default branch, so none is selected, whatever its draft, review or author
+# state.
+$Default = (gh api "repos/$OrgName/$RepoName" | ConvertFrom-Json).default_branch
+$MergedByAPerson = @('main', $Default)
+
 function Test-WriteAccess ([Parameter(Mandatory,Position=0)][string]$User) {
     $permissions = ($Collaborators | Where-Object login -EQ $User).permissions
     return $permissions.admin -or $permissions.maintain -or $permissions.push
 }
 
 function Test-Pr ([Parameter(Mandatory,Position=0)][string]$Id) {
-    $Pr = gh pr view -R $OrgName/$RepoName $Id --json author,reviewRequests,latestReviews | ConvertFrom-Json
+    $Pr = gh pr view -R $OrgName/$RepoName $Id --json author,baseRefName,reviewRequests,latestReviews | ConvertFrom-Json
+
+    if ($MergedByAPerson -ccontains $Pr.baseRefName) {
+        Write-Host "Skipping PR ${Id}: it merges into '$($Pr.baseRefName)', which needs a person to merge it"
+        return $false
+    }
 
     if ($Pr.reviewRequests) {
         Write-Host "Skipping PR ${Id}: needs review from: $($Pr.reviewRequests.login)"

@@ -44,9 +44,9 @@ defaults:
     working-directory: ./common
 
 jobs:
-  # Get the pull requests into the branch the nightly works on. Where the
-  # repository takes changes through rc that is rc, so nothing is built for or
-  # merged into the default branch.
+  # Get the pull requests into the branch the nightly works on, which is rc
+  # where the repository takes changes through rc. A pull request into main or
+  # into the default branch is never selected, so a person merges it.
   GetPullRequests:
     name: Get Pull Requests
     runs-on: ubuntu-latest

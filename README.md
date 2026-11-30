@@ -267,7 +267,7 @@ A repository with an `rc` branch takes every change to its default branch throug
 - The nightly's own pull requests, being the data file, package, submodule, example asset and copyright updates, target `rc`.
 - The Pull Requests job builds and merges pull requests into `rc`, and never merges into the default branch. Their performance is still compared with the default branch's history, as only its publish runs record one.
 
-These updates therefore wait on `rc`, and reach the default branch and the published packages with the next release, when `rc` is merged into the default branch. A new property in a data file, for example, is published with the next release rather than the next night. A repository without `rc` works as before. `steps/get-target-branch.ps1` makes the decision.
+These updates therefore wait on `rc`, and reach the default branch and the published packages with the next release, when `rc` is merged into the default branch. A new property in a data file, for example, is published with the next release rather than the next night. In a repository without `rc` the nightly's own pull requests target the default branch and wait there for a person to merge them, as [Pull Requests](#pull-requests) explains. `steps/get-target-branch.ps1` makes the decision.
 
 ### Nightly Data File Change
 
@@ -282,6 +282,8 @@ Every night any dependencies of the package are updated automatically to the lat
 All tests associated with the repository are run only at this point to avoid repetition. Code can only be present in the main branch of the repository if all tests have passed.
 
 Pull Requests can only be initiated by a project Contributor, Administrator, or GitHub actions.
+
+The Pull Requests job never merges a pull request into `main`, or into the repository's default branch where that has another name, whatever its draft, review or author state. It logs that it skipped each one because a person needs to merge it, and a person merges it. That covers every release pull request from `rc`, and every pull request into the default branch of a repository without `rc`. `steps/get-pull-requests.ps1` skips them, and `steps/merge-pr.ps1` refuses them again when a run is given the pull request's id by hand.
 
 A repository can build each pull request on only the entries of `ci/options.json` its changes need, by adding `ci/select-options.ps1`, as [Select Options](./REPO_SCRIPTS.md#select-options) describes. Without that script every entry is built. [`release-pull-request.yml`](.github/workflows/release-pull-request.yml) builds the release pull request from `rc` into the default branch on every entry, as a dry run that merges nothing, so everything a release carries is built and tested in full before it reaches the default branch.
 
