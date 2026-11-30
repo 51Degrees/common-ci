@@ -27,7 +27,9 @@ BeforeAll {
             [bool]$Draft = $false,
             [string]$Author = 'writer',
             [object[]]$Reviews = @(),
-            [string]$CommitMessage = 'BUILD: A change'
+            [string]$CommitMessage = 'BUILD: A change',
+            # Who applied the label that agrees a version bump, if anyone.
+            [string]$BumpAgreedBy
         )
         @{
             number = $Number
@@ -37,6 +39,9 @@ BeforeAll {
             reviewRequests = @()
             latestReviews = $Reviews
             commits = @(@{ oid = 'abc123'; messageHeadline = $CommitMessage; messageBody = '' })
+            timeline = @($BumpAgreedBy | Where-Object { $_ } | ForEach-Object {
+                @{ event = 'labeled'; actor = @{ login = $_ }; label = @{ name = 'version bump approved' } }
+            })
         }
     }
 
@@ -49,8 +54,9 @@ BeforeAll {
         if ($arguments[0] -eq 'api' -and $arguments[1] -eq 'repos/org/demo') {
             return ConvertTo-Json -InputObject @{ default_branch = $test.Default }
         }
-        if ($arguments[0] -eq 'api' -and $arguments[1] -match '^repos/org/demo/issues/\d+/timeline$') {
-            return '[]'
+        if ($arguments[0] -eq 'api' -and $arguments[1] -match '^repos/org/demo/issues/(\d+)/timeline$') {
+            $pr = $test.PullRequests | Where-Object { "$($_.number)" -eq $Matches[1] }
+            return ConvertTo-Json -InputObject @($pr.timeline) -Depth 5
         }
         if ($arguments[0] -eq 'pr' -and $arguments[1] -eq 'list') {
             # The step asks for the numbers of the pull requests into one base
@@ -113,5 +119,20 @@ Describe 'get-pull-requests.ps1' {
         $approved = @(@{ state = 'APPROVED'; author = @{ login = 'reviewer' } })
         Set-Repository -PullRequests @(New-PullRequest -Number 9 -Base rc -Author outsider -Reviews $approved)
         (Invoke-Step -Branch rc).Ids | Should -Be @('9')
+    }
+
+    It 'skips a pull request into rc that asks for a new minor version nobody else agreed' {
+        $message = "BUILD: A change`n`n+semver: minor"
+        Set-Repository -PullRequests @(New-PullRequest -Number 10 -Base rc -CommitMessage $message)
+        $result = Invoke-Step -Branch rc
+        $result.Ids | Should -Be @(0)
+        $result.Output | Should -Match 'Skipping PR 10: version bump not agreed by a second person'
+    }
+
+    It 'selects a pull request into rc that asks for a new minor version someone else agreed' {
+        $message = "BUILD: A change`n`n+semver: minor"
+        Set-Repository -PullRequests @(
+            New-PullRequest -Number 11 -Base rc -CommitMessage $message -BumpAgreedBy reviewer)
+        (Invoke-Step -Branch rc).Ids | Should -Be @('11')
     }
 }

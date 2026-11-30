@@ -62,10 +62,13 @@ function Test-VersionDirective ([Parameter(Mandatory,Position=0)][string]$Id) {
     # decision rather than a code change and it needs a second person.
     #
     # Checked here, in the nightly's own selection, rather than through branch
-    # protection. An automation with bypass walks straight through a required
-    # review, which is how one directive reached four registries overnight on
-    # 18 September 2026.
-    & "$PSScriptRoot/version-directive.ps1" -Repository "$OrgName/$RepoName" -PullRequest $Id
+    # protection, because an automation with bypass walks straight through a
+    # required review.
+    #
+    # The script's lines go to the log, so the function returns only its
+    # answer. A list of several values would always count as true.
+    & "$PSScriptRoot/version-directive.ps1" -Repository "$OrgName/$RepoName" -PullRequest $Id |
+        Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Skipping PR ${Id}: version bump not agreed by a second person"
         return $false
