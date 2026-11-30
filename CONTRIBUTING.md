@@ -50,7 +50,7 @@ When a release is wanted:
 1. Merge `main` into `rc`, because nightly data file and submodule updates still reach `main`.
 2. Open a pull request from `rc` into `main`, naming every issue its changes fix, because GitHub closes an issue only when its fix reaches `main`.
 3. Say in that pull request when the last one from `rc` into `main` merged, which `gh pr list --base main --head rc --state merged --limit 1 --json mergedAt` shows. In a repository that publishes packages it must be at least seven days before, as [Releasing at most once a week](#releasing-at-most-once-a-week) explains.
-4. Keep that pull request a draft until it is merged, because the nightly merges any pull request into `main` that is not a draft.
+4. A person merges that pull request. The nightly never merges a pull request into `main`, whatever its draft, review or author state.
 
 For a more in depth descriptions, see [Feature Branch Workflow](https://www.atlassian.com/git/tutorials/comparing-workflows/feature-branch-workflow").
 
@@ -142,6 +142,8 @@ Pull requests should be made into the `rc` branch on GitHub. The pull request fr
 ## Merging Policy
 
 PRs created by members of the 51Degrees team will automatically be tested and completed by CI. As will those created by collaborators.
+
+A pull request into `main`, or into the repository's default branch, is never completed by CI, so a person merges it.
 
 PRs created by external users will need approval from a 51Degrees user before the automation will be carried out. This will be assessed weekly.
 

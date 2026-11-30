@@ -10,6 +10,13 @@ This is a set of independent reusable [actions](https://docs.github.com/en/actio
   with:
     title: 'A Pull Request'
 
+# create-pr, asking GitHub to merge the pull request once its checks pass.
+# A pull request into main, or into the default branch, is left for a person.
+- uses: 51Degrees/common-ci/actions/create-pr@main
+  with:
+    title: 'A Pull Request'
+    auto-merge: true
+
 # bump-version
 - uses: 51Degrees/common-ci/actions/bump-version@main
   id: bump

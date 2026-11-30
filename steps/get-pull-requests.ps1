@@ -9,13 +9,24 @@ $PSNativeCommandUseErrorActionPreference = $true
 
 $Collaborators = gh api /repos/$OrgName/$RepoName/collaborators | ConvertFrom-Json
 
+# A person merges every pull request into main or into the repository's
+# default branch, so none is selected, whatever its draft, review or author
+# state.
+$Default = (gh api "repos/$OrgName/$RepoName" | ConvertFrom-Json).default_branch
+$MergedByAPerson = @('main', $Default)
+
 function Test-WriteAccess ([Parameter(Mandatory,Position=0)][string]$User) {
     $permissions = ($Collaborators | Where-Object login -EQ $User).permissions
     return $permissions.admin -or $permissions.maintain -or $permissions.push
 }
 
 function Test-Pr ([Parameter(Mandatory,Position=0)][string]$Id) {
-    $Pr = gh pr view -R $OrgName/$RepoName $Id --json author,reviewRequests,latestReviews | ConvertFrom-Json
+    $Pr = gh pr view -R $OrgName/$RepoName $Id --json author,baseRefName,reviewRequests,latestReviews | ConvertFrom-Json
+
+    if ($MergedByAPerson -ccontains $Pr.baseRefName) {
+        Write-Host "Skipping PR ${Id}: it merges into '$($Pr.baseRefName)', which needs a person to merge it"
+        return $false
+    }
 
     if ($Pr.reviewRequests) {
         Write-Host "Skipping PR ${Id}: needs review from: $($Pr.reviewRequests.login)"
@@ -51,10 +62,13 @@ function Test-VersionDirective ([Parameter(Mandatory,Position=0)][string]$Id) {
     # decision rather than a code change and it needs a second person.
     #
     # Checked here, in the nightly's own selection, rather than through branch
-    # protection. An automation with bypass walks straight through a required
-    # review, which is how one directive reached four registries overnight on
-    # 18 September 2026.
-    & "$PSScriptRoot/version-directive.ps1" -Repository "$OrgName/$RepoName" -PullRequest $Id
+    # protection, because an automation with bypass walks straight through a
+    # required review.
+    #
+    # The script's lines go to the log, so the function returns only its
+    # answer. A list of several values would always count as true.
+    & "$PSScriptRoot/version-directive.ps1" -Repository "$OrgName/$RepoName" -PullRequest $Id |
+        Out-Host
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Skipping PR ${Id}: version bump not agreed by a second person"
         return $false

@@ -7,11 +7,13 @@ on:
   pull_request:
     paths:
       - 'steps/**'
+      - 'actions/**'
       - '.github/workflows/test-steps.yml'
   push:
     branches: [ main ]
     paths:
       - 'steps/**'
+      - 'actions/**'
       - '.github/workflows/test-steps.yml'
   workflow_dispatch:
 
@@ -39,7 +41,7 @@ jobs:
         run: |
           Import-Module Pester -MinimumVersion 5.0.0
           $config = New-PesterConfiguration
-          $config.Run.Path = './steps'
+          $config.Run.Path = @('./steps', './actions')
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
