@@ -1,0 +1,131 @@
+# Tests for steps/find-shared-assets.ps1, which finds the run of the Nightly
+# Shared Assets workflow whose artifact holds the newest shared copy.
+# Run with: Invoke-Pester ./steps/find-shared-assets.Tests.ps1
+#
+# gh is a function here that answers from the runs and artifacts each test
+# sets, so nothing is read from GitHub.
+
+BeforeAll {
+    $script:Step = Join-Path $PSScriptRoot 'find-shared-assets.ps1'
+
+    # A run as the workflow runs API gives it, started the given number of
+    # hours ago.
+    function New-Run ([long]$Id, [double]$HoursAgo, [string]$Status = 'completed',
+        [string]$Conclusion = 'success', [string]$Event = 'schedule',
+        [string]$Repository = '51Degrees/common-ci') {
+        $started = [DateTimeOffset]::UtcNow.AddHours(-$HoursAgo).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        [ordered]@{
+            id = $Id; status = $Status; conclusion = $Conclusion; event = $Event
+            run_started_at = $started; created_at = $started
+            html_url = "https://github.com/$Repository/actions/runs/$Id"
+            head_repository = @{ full_name = $Repository }
+        }
+    }
+
+    # Global, because the step calls gh from its own script scope.
+    $global:FindSharedAssetsTest = @{}
+
+    # Each call for the runs takes the next list from Polls, and keeps the
+    # last one once they run out.
+    function gh {
+        $test = $global:FindSharedAssetsTest
+        $url = $args[1]
+        $test.Urls += $url
+        if ($url -match '/actions/runs/(\d+)/artifacts') {
+            $artifacts = @($test.Artifacts[[int]$Matches[1]] | Where-Object { $_ })
+            return (@{ artifacts = $artifacts } | ConvertTo-Json -Depth 5)
+        }
+        $runs = $test.Polls[[Math]::Min($test.Poll, $test.Polls.Count - 1)]
+        $test.Poll++
+        return (@{ workflow_runs = @($runs) } | ConvertTo-Json -Depth 5)
+    }
+
+    function Invoke-Step ([hashtable]$Parameters = @{}) {
+        & $script:Step -PollSeconds 0 @Parameters 6>$null
+    }
+}
+
+AfterAll {
+    Remove-Variable -Name FindSharedAssetsTest -Scope Global -ErrorAction SilentlyContinue
+}
+
+Describe 'find-shared-assets.ps1' {
+
+    BeforeEach {
+        $script:Test = $global:FindSharedAssetsTest
+        $script:Test.Urls = @()
+        $script:Test.Poll = 0
+        $script:Test.Polls = @()
+        $script:Test.Artifacts = @{}
+    }
+
+    It 'gives the newest successful run with its artifact' {
+        $script:Test.Polls = @(, @((New-Run 3 1), (New-Run 2 2)))
+        $script:Test.Artifacts = @{ 3 = @{ name = 'shared-assets'; expired = $false } }
+        Invoke-Step | Should -Be '3'
+    }
+
+    It 'reads the runs of the branch it is given, main by default' {
+        $script:Test.Polls = @(, @(New-Run 3 1))
+        $script:Test.Artifacts = @{ 3 = @{ name = 'shared-assets'; expired = $false } }
+        Invoke-Step | Out-Null
+        $script:Test.Urls[0] | Should -Match '^repos/51Degrees/common-ci/actions/workflows/nightly-shared-assets\.yml/runs\?branch=main&'
+        $script:Test.Urls = @()
+        Invoke-Step @{ Branch = 'build/test' } | Out-Null
+        $script:Test.Urls[0] | Should -Match 'branch=build%2Ftest&'
+    }
+
+    It 'skips a run that failed, a run started another way, and one from another repository' {
+        $script:Test.Polls = @(, @(
+            (New-Run 6 0.5 -Conclusion failure)
+            (New-Run 5 1 -Event pull_request)
+            (New-Run 4 1 -Event push)
+            (New-Run 3 1 -Repository 'someone/common-ci')
+            (New-Run 2 2 -Event workflow_dispatch)
+        ))
+        $script:Test.Artifacts = @{}
+        foreach ($id in 2..6) { $script:Test.Artifacts[$id] = @{ name = 'shared-assets'; expired = $false } }
+        Invoke-Step | Should -Be '2'
+    }
+
+    It 'skips a run whose artifact has expired or is missing' {
+        $script:Test.Polls = @(, @((New-Run 4 1), (New-Run 3 2), (New-Run 2 3)))
+        $script:Test.Artifacts = @{
+            4 = @{ name = 'shared-assets'; expired = $true }
+            3 = @{ name = 'other'; expired = $false }
+            2 = @{ name = 'shared-assets'; expired = $false }
+        }
+        Invoke-Step | Should -Be '2'
+    }
+
+    It 'fails naming the workflow to run when the newest copy is a day old' {
+        $script:Test.Polls = @(, @(New-Run 2 24.5))
+        $script:Test.Artifacts = @{ 2 = @{ name = 'shared-assets'; expired = $false } }
+        { Invoke-Step } | Should -Throw '*less than 24 hours old*gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci --ref main*'
+    }
+
+    It 'fails when there are no runs' {
+        $script:Test.Polls = @(, @())
+        { Invoke-Step } | Should -Throw '*no run of it is making one*'
+    }
+
+    It 'waits for a run that is making a copy, then gives it' {
+        # The comma keeps each poll's list a list of its own.
+        $script:Test.Polls = @(
+            , @((New-Run 3 0.1 -Status queued -Conclusion ''), (New-Run 2 25))
+            , @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 25))
+            , @((New-Run 3 0.1), (New-Run 2 25))
+        )
+        $script:Test.Artifacts = @{
+            3 = @{ name = 'shared-assets'; expired = $false }
+            2 = @{ name = 'shared-assets'; expired = $false }
+        }
+        Invoke-Step | Should -Be '3'
+        $script:Test.Poll | Should -Be 3
+    }
+
+    It 'fails naming the run when it is still making the copy after the wait' {
+        $script:Test.Polls = @(, @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 25)))
+        { Invoke-Step @{ WaitMinutes = 0 } } | Should -Throw '*run 3 *still in_progress after 0 minutes*'
+    }
+}

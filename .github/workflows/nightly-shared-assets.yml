@@ -13,12 +13,6 @@ on:
     # Before the first nightly of any repository, which starts at 00:35 UTC.
     - cron: '5 0 * * *'
   workflow_dispatch:
-  # Temporary, so that GitHub knows the workflow before it is on the default
-  # branch and a run can be started by hand on this branch. The job does not
-  # run for a push.
-  push:
-    branches: [ build/shared-assets ]
-    paths: [ .github/workflows/nightly-shared-assets.yml ]
 
 permissions:
   contents: read
@@ -35,7 +29,6 @@ defaults:
 jobs:
   SharedAssets:
     name: Shared Assets
-    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

@@ -22,6 +22,7 @@ on:
         type: string
         default: false
       cache-assets:
+        description: 'Restore the shared copy of the assets, which common-ci''s Nightly Shared Assets workflow downloads once a day, in each build job'
         type: boolean
       common-ci-ref:
         type: string

@@ -31,20 +31,19 @@
         'STRONG_NAME_KEY_BASE64'
     )
 
-    # Only the steps that download the data files, which set it as
-    # _51DEGREES_LICENSE_KEY. The export never takes these names, so no job
-    # carries them in its environment.
+    # Only the step of the Nightly Shared Assets workflow that downloads the
+    # data files, and the steps that run the data file update example tests,
+    # which set it as _51DEGREES_LICENSE_KEY. The export never takes these
+    # names, so no job carries them in its environment.
     Data = @(
         'LICENSE_KEY_V4TAC_IPIV4ENTERPRISE'
     )
 
-    # Only the steps that encrypt the assets before the asset cache is saved
-    # and decrypt them after it is restored, with steps/asset-cache.ps1. The
-    # export never takes these names, so no job, and no script of the calling
-    # repository, carries them in its environment. In the asset prefetch the
-    # encrypting step follows the step that runs the repository's
-    # ci/fetch-assets.ps1 in the same job, so in a pull request's own run that
-    # step follows the pull request's script.
+    # Only the step of the Nightly Shared Assets workflow that encrypts the
+    # licensed files of the shared copy, and the steps that decrypt them after
+    # the copy is downloaded, with steps/shared-assets.ps1. The export never
+    # takes these names, so no job, and no script of the calling repository,
+    # carries them in its environment.
     Cache = @(
         'CACHE_ENCRYPTION_KEY'
     )

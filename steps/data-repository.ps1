@@ -1,9 +1,8 @@
 # Prints the folder of a shallow clone of the data repository,
 # https://github.com/51Degrees/data, and clones it first if it is not there.
 # In GitHub Actions the clone is in the job's temporary folder, so every call
-# in a job uses the same clone, and the prefetch can restore the free data
-# files into it. Elsewhere the clone belongs to this process, and the caller
-# removes it.
+# in a job uses the same clone. Elsewhere the clone belongs to this process,
+# and the caller removes it.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 

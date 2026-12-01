@@ -1,137 +1,59 @@
 name: Prefetch assets
+description: >-
+  Restores into ./assets the one copy of the data files and test evidence that
+  common-ci's Nightly Shared Assets workflow downloads each day, decrypting
+  the licensed files and checking every file against its SHA-256. It never
+  downloads from the Distributor or the data repository, and saves nothing,
+  so a run without a copy less than a day old fails, naming the workflow to
+  run.
 inputs:
-  secrets:
-    required: true # should be converted with toJSON()
-  vars:
-    required: true # should be converted with toJSON()
-  repo:
-    default: .
-  license-key:
-    # The license key the data files are downloaded with, from the secret
-    # that carries the data file products. Set as _51DEGREES_LICENSE_KEY for
-    # the download step alone.
-    required: false
-    default: ''
   encryption-key:
-    # The key the assets that are not free are encrypted with before they are
-    # saved to the asset cache, from the CACHE_ENCRYPTION_KEY secret. Set as
-    # CACHE_ENCRYPTION_KEY for the encrypting step alone. Without it, assets
-    # that are not all free are not saved.
+    description: >-
+      The key the licensed files are encrypted with, from the
+      CACHE_ENCRYPTION_KEY secret. Set as CACHE_ENCRYPTION_KEY for the
+      decrypting step alone.
+    required: true
+  github-token:
+    description: A token that reads common-ci's workflow runs and artifacts.
     required: false
-    default: ''
-  save-free-data:
-    # Saves the free data files' cache entry. Set only by the workflows that
-    # run main's own scripts, so a pull request's script cannot write an
-    # entry that main's runs restore.
+    default: ${{ github.token }}
+  common-ci-branch:
+    description: The branch of common-ci whose Nightly Shared Assets runs make the copy.
     required: false
-    default: 'false'
+    default: main
 outputs:
-  cache-key:
-    value: ${{ steps.hash-assets.outputs.key }}
+  run-id:
+    description: The run of the Nightly Shared Assets workflow the copy came from.
+    value: ${{ steps.find.outputs.run-id }}
 runs:
   using: "composite"
   steps:
-      - name: Hash assets
-        id: hash-assets
-        shell: pwsh
-        env:
-          _51DEGREES_REPO: ${{ inputs.repo }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $key = & "${{ github.action_path }}/../../../steps/prefetch-cache-key.ps1" `
-              -FetchScript "$env:_51DEGREES_REPO/ci/fetch-assets.ps1"
-          "key=$key" >> $env:GITHUB_OUTPUT
+    - name: Find the shared assets
+      id: find
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        _51DEGREES_BRANCH: ${{ inputs.common-ci-branch }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $id = & "${{ github.action_path }}/../../../steps/find-shared-assets.ps1" -Branch $env:_51DEGREES_BRANCH
+        "run-id=$id" >> $env:GITHUB_OUTPUT
 
-      - name: Check if cached
-        id: check-cache
-        uses: actions/cache/restore@v5
-        with:
-          key: ${{ steps.hash-assets.outputs.key }}
-          path: asset-cache
-          enableCrossOsArchive: true
-          lookup-only: true
+    - name: Download the shared assets
+      uses: actions/download-artifact@v8
+      with:
+        name: shared-assets
+        path: shared-assets
+        repository: 51Degrees/common-ci
+        run-id: ${{ steps.find.outputs.run-id }}
+        github-token: ${{ inputs.github-token }}
 
-      # The free data files have a cache entry of their own, restored into
-      # the data repository's clone before the repository's script runs, so
-      # a change to the repository's asset list does not download them again.
-      - name: Hash the free data files
-        id: hash-free-data
-        shell: pwsh
-        if: ${{ !steps.check-cache.outputs.cache-hit }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $repository = & "${{ github.action_path }}/../../../steps/data-repository.ps1"
-          $key = & "${{ github.action_path }}/../../../steps/free-data-cache-key.ps1" -Repository $repository
-          "key=$key" >> $env:GITHUB_OUTPUT
-
-      - name: Restore the free data files
-        id: restore-free-data
-        if: ${{ !steps.check-cache.outputs.cache-hit }}
-        uses: actions/cache/restore@v5
-        with:
-          key: ${{ steps.hash-free-data.outputs.key }}
-          path: |
-            ${{ runner.temp }}/51degrees-data/*
-            !${{ runner.temp }}/51degrees-data/.git
-
-      # The secrets and variables go into the environment under
-      # their own names, as in the build jobs. The export takes neither the
-      # publishing nor the signing names, nor the data file license.
-      - name: Export secrets
-        shell: pwsh
-        if: ${{ !steps.check-cache.outputs.cache-hit }}
-        env:
-          _51DEGREES_SECRETS: ${{ inputs.secrets }}
-          _51DEGREES_VARS: ${{ inputs.vars }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & "${{ github.action_path }}/../../../steps/export-secrets.ps1" -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS
-
-      # The repository's script runs in a step of its own, with the exported
-      # names and without the secrets context. It reads the data file license
-      # as _51DEGREES_LICENSE_KEY, set here from the license-key input.
-      - name: Prefetch assets
-        id: prefetch-assets
-        shell: pwsh
-        if: ${{ !steps.check-cache.outputs.cache-hit }}
-        env:
-          _51DEGREES_REPO: ${{ inputs.repo }}
-          _51DEGREES_LICENSE_KEY: ${{ inputs.license-key }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          & "$env:_51DEGREES_REPO/ci/fetch-assets.ps1"
-
-      # The cache holds the free files as they are and every other file
-      # encrypted. The build jobs decrypt them after the restore.
-      - name: Encrypt assets
-        id: encrypt-assets
-        shell: pwsh
-        if: steps.prefetch-assets.conclusion == 'success'
-        env:
-          CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $ready = & "${{ github.action_path }}/../../../steps/asset-cache.ps1" -Save
-          "ready=$("$ready".ToLower())" >> $env:GITHUB_OUTPUT
-
-      - name: Cache assets
-        if: steps.encrypt-assets.outputs.ready == 'true'
-        uses: actions/cache/save@v5
-        with:
-          key: ${{ steps.hash-assets.outputs.key }}
-          path: asset-cache
-          enableCrossOsArchive: true
-
-      # Saved from main, so that a pull request reads main's entry.
-      - name: Cache the free data files
-        if: >-
-          inputs.save-free-data == 'true' &&
-          steps.prefetch-assets.conclusion == 'success' &&
-          steps.restore-free-data.outputs.cache-hit != 'true' &&
-          github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v5
-        with:
-          key: ${{ steps.hash-free-data.outputs.key }}
-          path: |
-            ${{ runner.temp }}/51degrees-data/*
-            !${{ runner.temp }}/51degrees-data/.git
+    # The free files come out as they are, and every other file is decrypted.
+    # Each is checked against the SHA-256 it was published with.
+    - name: Restore the shared assets
+      shell: pwsh
+      env:
+        CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        & "${{ github.action_path }}/../../../steps/shared-assets.ps1" -Restore
