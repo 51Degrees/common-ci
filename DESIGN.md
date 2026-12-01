@@ -236,9 +236,11 @@ them. It runs at 00:05 UTC, before the first nightly of any repository, and can 
 asset that [steps/shared-assets.psd1](steps/shared-assets.psd1) names, which is every asset that any repository's
 `ci/fetch-assets.ps1` asks for, with the data file license. [steps/shared-assets.ps1](steps/shared-assets.ps1)
 `-Save` then keeps the free files, those named in [steps/free-assets.psd1](steps/free-assets.psd1), as they are,
-encrypts every other file with `openssl enc -aes-256-cbc -pbkdf2` using the `CACHE_ENCRYPTION_KEY` organization
-secret, and records the SHA-256 of every file in `sha256.json`. The workflow publishes the set as the `shared-assets`
-artifact of its run, kept for two days.
+compresses every other file with gzip and encrypts it with `openssl enc -aes-256-cbc -pbkdf2` using the
+`CACHE_ENCRYPTION_KEY` organization secret, and records the SHA-256 of every file as it is used in `sha256.json`. The
+licensed files are compressed first because encrypted bytes do not compress, and the Enterprise IP Intelligence file
+is about 7 GB as it is used and about 3 GB compressed. The workflow publishes the set as the `shared-assets` artifact
+of its run, kept for two days.
 
 The [prefetch_assets](.github/actions/prefetch_assets/action.yml) action restores the whole copy into `assets`, and
 [actions/fetch-assets](actions/fetch-assets/action.yml), for a workflow outside this framework, restores the assets
@@ -246,8 +248,9 @@ it names. Both take the copy from the newest successful run of the workflow on a
 told otherwise, started by its schedule or by hand and less than a day old, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
 request, never counts. While a run that would make a newer copy is queued or running, they wait for it, for up to 30
-minutes. They decrypt the licensed files and check every file against its SHA-256 with `steps/shared-assets.ps1
--Restore`.
+minutes. They decrypt and decompress the licensed files and check every file against its SHA-256 with
+`steps/shared-assets.ps1 -Restore`. The compressed bytes stream between gzip and openssl, so no compressed copy is
+written to disk.
 
 There is no fallback to the Distributor, because that would make a second copy. A missing copy, a copy more than a
 day old, an asset the copy does not hold, or a file that does not restore to the bytes that were published fails the

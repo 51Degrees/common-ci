@@ -116,7 +116,7 @@ Describe 'shared-assets.ps1' {
             }
             foreach ($name in $script:Licensed) {
                 $saved.ContainsKey($name) | Should -BeFalse -Because "$name is saved only encrypted"
-                $saved.ContainsKey("$name.enc") | Should -BeTrue
+                $saved.ContainsKey("$name.gz.enc") | Should -BeTrue
             }
             # No saved file has the bytes of a file that is not free.
             $plain = @($script:Licensed | ForEach-Object { $script:Original[$_] })
@@ -124,6 +124,21 @@ Describe 'shared-assets.ps1' {
             Get-Restored | Should -BeNullOrEmpty -Because 'the assets are moved, so the job holds one copy'
         }
 
+        # Encrypted bytes do not compress, so a licensed file is compressed
+        # before it is encrypted, and comes back as it was.
+        It 'compresses a licensed file before it encrypts it' {
+            $plain = Join-Path $script:Work 'assets/compressible.ipi'
+            [IO.File]::WriteAllBytes($plain, [byte[]]::new(1MB))
+            $hash = (Get-FileHash -LiteralPath $plain -Algorithm SHA256).Hash
+            Invoke-Step $script:Key -Save
+            (Get-Item -LiteralPath (Join-Path $script:Work 'shared-assets/compressible.ipi.gz.enc')).Length |
+                Should -BeLessThan 64KB
+            (Get-Manifest)['compressible.ipi'].Sha256 | Should -Be $hash
+            Copy-ToNewJob
+            Invoke-Step $script:Key -Names 'compressible.ipi'
+            (Get-FileHash -LiteralPath (Join-Path $script:Work 'assets/compressible.ipi') -Algorithm SHA256).Hash |
+                Should -Be $hash
+        }
         It 'records the SHA-256 of every file, free or encrypted' {
             Invoke-Step $script:Key -Save
             $manifest = Get-Manifest
@@ -231,7 +246,7 @@ Describe 'shared-assets.ps1' {
         }
 
         It 'fails naming an encrypted file that is cut short, and leaves no partial file' {
-            $short = Join-Path $script:Work "shared-assets/$($script:Licensed[0]).enc"
+            $short = Join-Path $script:Work "shared-assets/$($script:Licensed[0]).gz.enc"
             $bytes = [IO.File]::ReadAllBytes($short)
             [IO.File]::WriteAllBytes($short, $bytes[0..($bytes.Length - 40)])
             { Invoke-Step $script:Key } | Should -Throw "*$($script:Licensed[0])*"

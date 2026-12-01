@@ -74,7 +74,7 @@ Puts the named assets into `./assets`. In GitHub Actions it uses the assets the 
 ## Shared Assets
 **Scripts: `shared-assets.ps1`, `find-shared-assets.ps1`**
 
-`shared-assets.ps1 -Save` moves `./assets` into the `shared-assets` folder that the Nightly Shared Assets workflow publishes, encrypting every file that `free-assets.psd1` does not name with `CACHE_ENCRYPTION_KEY` and recording the SHA-256 of each. `-Restore` takes a downloaded copy back into `./assets`, decrypting and checking each file, and fails naming any file that does not restore. `find-shared-assets.ps1` gives the run whose artifact holds the newest copy less than a day old, and fails naming the workflow to run when there is none. `shared-assets.psd1` lists the assets in the copy.
+`shared-assets.ps1 -Save` moves `./assets` into the `shared-assets` folder that the Nightly Shared Assets workflow publishes, compressing and then encrypting every file that `free-assets.psd1` does not name with `CACHE_ENCRYPTION_KEY` and recording the SHA-256 of each file as it is used. `-Restore` takes a downloaded copy back into `./assets`, decrypting, decompressing and checking each file, and fails naming any file that does not restore. `find-shared-assets.ps1` gives the run whose artifact holds the newest copy less than a day old, and fails naming the workflow to run when there is none. `shared-assets.psd1` lists the assets in the copy.
 
 ## Fetch Hash Assets
 **Script: `fetch-hash-assets.ps1`**

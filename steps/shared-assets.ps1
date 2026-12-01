@@ -8,17 +8,19 @@
     The Nightly Shared Assets workflow downloads the assets into the assets
     folder and runs this with -Save, which moves them into the shared-assets
     folder that the workflow publishes as an artifact. A free file, one that
-    free-assets.psd1 names, is moved as it is. Every other file is encrypted
-    with openssl, AES-256-CBC with a key derived by PBKDF2 from
-    CACHE_ENCRYPTION_KEY, and written as <name>.enc. The SHA-256 of each
-    file's plain bytes, and whether it is encrypted, go into sha256.json.
+    free-assets.psd1 names, is moved as it is. Every other file is compressed
+    with gzip, because encrypted bytes do not compress, then encrypted with
+    openssl, AES-256-CBC with a key derived by PBKDF2 from
+    CACHE_ENCRYPTION_KEY, and written as <name>.gz.enc. The SHA-256 of each
+    file as it is used, and whether it is encrypted, go into sha256.json.
     Without CACHE_ENCRYPTION_KEY or openssl, or when openssl cannot encrypt a
     file, the step fails and leaves no shared-assets folder.
 
     The prefetch_assets action and actions/fetch-assets download the artifact
     into the shared-assets folder and run this with -Restore, which puts each
-    file into the assets folder, decrypting the encrypted ones, and checks it
-    against its SHA-256. With -Names, only those assets are restored. An asset
+    file into the assets folder, decrypting and decompressing the encrypted
+    ones, and checks it against its SHA-256. With -Names, only those assets
+    are restored. An asset
     the copy lacks, a name outside the assets folder, a missing
     CACHE_ENCRYPTION_KEY or openssl, or a file that does not restore to the
     bytes that were saved fails the step, naming the files. Nothing is
@@ -68,11 +70,78 @@ function Get-RelativeFile ([string]$Folder) {
     }
 }
 
-# Runs openssl enc with the key from the environment. Its own messages are
-# dropped, and the caller names the file that failed.
-function Invoke-Enc ([string[]]$Arguments) {
-    & openssl enc @Arguments -pass env:CACHE_ENCRYPTION_KEY 2>$null
-    return $LASTEXITCODE -eq 0
+# Runs openssl enc with the key from the environment, which the process
+# inherits, and the data streamed through gzip on the way in or out, so no
+# compressed copy is written to disk. -Pump gets openssl and copies the data
+# into its input with -Feed, or out of its output with -Drain. openssl's own
+# messages are dropped, and the caller names the file that failed.
+$CopyBufferBytes = 1MB
+function Invoke-Enc ([string[]]$Arguments, [switch]$Feed, [switch]$Drain, [scriptblock]$Pump) {
+    $start = [Diagnostics.ProcessStartInfo]::new((Get-Command openssl -CommandType Application | Select-Object -First 1).Source)
+    foreach ($argument in @('enc') + $Arguments + @('-pass', 'env:CACHE_ENCRYPTION_KEY')) {
+        $start.ArgumentList.Add($argument)
+    }
+    $start.UseShellExecute = $false
+    $start.WorkingDirectory = $PWD.ProviderPath
+    $start.RedirectStandardInput = [bool]$Feed
+    $start.RedirectStandardOutput = [bool]$Drain
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $errors = $process.StandardError.ReadToEndAsync()
+    $pumped = $true
+    try {
+        & $Pump $process
+    } catch {
+        # openssl stopped reading, or wrote what is not gzip. It is stopped,
+        # as it could otherwise wait for ever on a pipe no one reads.
+        $pumped = $false
+        try { $process.Kill() } catch { }
+    } finally {
+        if ($Feed) { try { $process.StandardInput.Close() } catch { } }
+    }
+    $process.WaitForExit()
+    $null = $errors.Result
+    return $pumped -and $process.ExitCode -eq 0
+}
+
+# The full path of a path relative to the current location, as .NET and
+# openssl need, because neither knows PowerShell's location.
+function Get-FullPath ([string]$Path) {
+    $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)
+}
+
+# Compresses Source with gzip into openssl, which encrypts it into Target.
+function Protect-File ([string]$Source, [string]$Target) {
+    $Source = Get-FullPath $Source
+    $Target = Get-FullPath $Target
+    Invoke-Enc (@('-e') + $cipher + @('-salt', '-out', $Target)) -Feed -Pump {
+        param($process)
+        $from = [IO.File]::OpenRead($Source)
+        try {
+            $zip = [IO.Compression.GZipStream]::new($process.StandardInput.BaseStream,
+                [IO.Compression.CompressionLevel]::Optimal)
+            try { $from.CopyTo($zip, $CopyBufferBytes) } finally { $zip.Dispose() }
+        } finally {
+            $from.Dispose()
+        }
+    }
+}
+
+# Decrypts Source with openssl and decompresses what it gives into Target.
+function Unprotect-File ([string]$Source, [string]$Target) {
+    $Source = Get-FullPath $Source
+    $Target = Get-FullPath $Target
+    Invoke-Enc (@('-d') + $cipher + @('-in', $Source)) -Drain -Pump {
+        param($process)
+        $to = [IO.File]::Create($Target)
+        try {
+            $zip = [IO.Compression.GZipStream]::new($process.StandardOutput.BaseStream,
+                [IO.Compression.CompressionMode]::Decompress)
+            try { $zip.CopyTo($to, $CopyBufferBytes) } finally { $zip.Dispose() }
+        } finally {
+            $to.Dispose()
+        }
+    }
 }
 
 function Get-Sha256 ([string]$Path) {
@@ -109,7 +178,7 @@ if ($Save) {
             $manifest[$file] = [ordered]@{ Sha256 = $sha256; Encrypted = $false }
             continue
         }
-        if (-not (Invoke-Enc (@('-e') + $cipher + @('-salt', '-in', $source, '-out', "$target.enc")))) {
+        if (-not (Protect-File $source "$target.gz.enc")) {
             Remove-Item -LiteralPath $Shared -Recurse -Force
             throw "openssl could not encrypt $file, so the shared copy is not made."
         }
@@ -157,9 +226,9 @@ try {
         $partial = "$target.partial"
         New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
         if ($manifest[$name].Encrypted) {
-            $source = Join-Path $Shared "$name.enc"
+            $source = Join-Path $Shared "$name.gz.enc"
             $done = (Test-Path -LiteralPath $source -PathType Leaf) -and
-                (Invoke-Enc (@('-d') + $cipher + @('-in', $source, '-out', $partial)))
+                (Unprotect-File $source $partial)
             # Removed straight away, so the job holds about one copy of the
             # assets at a time.
             Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue

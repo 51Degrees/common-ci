@@ -3,10 +3,11 @@ name: Nightly Shared Assets
 # Downloads the data files and test evidence every repository's tests read,
 # once a day, into the one copy that every repository, branch, pull request
 # and run uses. Nothing else downloads them in GitHub Actions. The licensed
-# files are encrypted with the CACHE_ENCRYPTION_KEY organization secret, the
-# free files are kept as they are, and the SHA-256 of each is recorded. The
-# copy is published as the shared-assets artifact of the run, which the
-# prefetch_assets action and actions/fetch-assets restore and check.
+# files are compressed and then encrypted with the CACHE_ENCRYPTION_KEY
+# organization secret, the free files are kept as they are, and the SHA-256
+# of each file as it is used is recorded. The copy is published as the
+# shared-assets artifact of the run, which the prefetch_assets action and
+# actions/fetch-assets restore and check.
 
 on:
   schedule:
@@ -47,14 +48,14 @@ jobs:
           $assets = (Import-PowerShellDataFile ./steps/shared-assets.psd1).Assets
           ./steps/fetch-assets.ps1 -Download -Assets $assets
 
-      - name: Encrypt the licensed assets
+      - name: Compress and encrypt the licensed assets
         env:
           CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
         run: ./steps/shared-assets.ps1 -Save
 
-      # The encrypted files do not compress, so the artifact is not
-      # compressed. It is kept two days, enough for any run to find the
-      # newest copy.
+      # The licensed files are already compressed, and encrypted bytes do not
+      # compress again, so the artifact is uploaded without compression. It
+      # is kept two days, enough for any run to find the newest copy.
       - name: Publish the shared assets
         uses: actions/upload-artifact@v7
         with:
