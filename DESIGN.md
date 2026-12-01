@@ -536,6 +536,9 @@ Github does not have a full-fledged job orchestrator, it only has some (limited)
 
 We need to seek a tradeoff between satisfying the requirements and stretching the github features. We propose to not use cross-repository dispatch triggers for now, but rather rely on proper timing of actions and workflow_run triggers within the repository. Let's start with terminal repositories (that are submodules for other repos).
 
+### common-ci
+* Nightly Shared Assets runs at 5 0 * * *, before the nightly of any repository, because every build restores the one copy of the assets it makes. See [One shared copy of the assets](#one-shared-copy-of-the-assets).
+
 ### 51degrees-cxx
 51degrees-cxx holds what were common-cxx, device-detection-cxx, ip-intelligence-cxx and ip-graph-cxx.
 * Nightly Pipeline should run at 35 0 * * *. It updates the submodules, merges the eligible pull requests and publishes, in that order, and can take up to 1.5 hours.
