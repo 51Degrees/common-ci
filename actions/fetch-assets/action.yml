@@ -4,8 +4,10 @@ description: >-
   and test evidence that common-ci's Nightly Shared Assets workflow downloads
   each day, decrypting the licensed files and checking every file against its
   SHA-256. It does not download them and saves nothing, so an asset the copy
-  lacks, or a run without a copy less than a day old, fails the step. The one
-  exception is the cloud service, whose builds give the data file license in
+  lacks, or a run without a copy less than a day old, fails the step. A
+  licensed file is decrypted with CACHE_ENCRYPTION_KEY, which the calling step
+  sets in its environment from the secret of that name. The one exception is
+  the cloud service, whose builds give the data file license in
   _51DEGREES_LICENSE_KEY and download the assets themselves every time.
 inputs:
   assets:
@@ -13,12 +15,6 @@ inputs:
       The assets to restore, one per line, by the names in common-ci's
       steps/shared-assets.psd1.
     required: true
-  encryption-key:
-    description: >-
-      The key the licensed files are encrypted with, from the
-      CACHE_ENCRYPTION_KEY secret. Needed only when a licensed file is named.
-    required: false
-    default: ''
   github-token:
     description: A token that reads common-ci's workflow runs and artifacts.
     required: false
@@ -71,13 +67,13 @@ runs:
         github-token: ${{ inputs.github-token }}
 
     # Only the named assets come out, the free ones as they are and the
-    # licensed ones decrypted, each checked against the SHA-256 it was
-    # published with. One the copy lacks fails the step.
+    # licensed ones decrypted with the calling step's CACHE_ENCRYPTION_KEY,
+    # each checked against the SHA-256 it was published with. One the copy
+    # lacks fails the step.
     - name: Restore the assets
       if: steps.source.outputs.download != 'true'
       shell: pwsh
       env:
-        CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
         _51DEGREES_ASSETS: ${{ inputs.assets }}
       run: |
         $ErrorActionPreference = 'Stop'

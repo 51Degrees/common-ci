@@ -357,6 +357,15 @@ Describe 'Secrets in the composite actions' {
             Should -Be @('fetch-assets', 'prefetch_assets')
     }
 
+    # actions/fetch-assets reads the key from the calling step's
+    # environment, as a shared step reads its keys, so it neither takes it
+    # as an input nor sets it.
+    It 'reads the key for actions/fetch-assets from the calling step' -ForEach @{ Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path } {
+        $text = Get-Content -Raw -LiteralPath (Join-Path $Root 'actions/fetch-assets/action.yml')
+        $text | Should -Not -Match 'encryption-key|CACHE_ENCRYPTION_KEY:'
+        $text | Should -Match 'shared-assets\.ps1" -Restore -Names \$names'
+    }
+
     # The key reaches the step that decrypts the copy and no other step of
     # the action.
     It '<_.Directory.Name> hands its encryption-key input only to the step that decrypts the copy' -ForEach $Actions {

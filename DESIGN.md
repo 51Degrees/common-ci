@@ -250,7 +250,9 @@ of its run, kept for two days.
 
 The [prefetch_assets](.github/actions/prefetch_assets/action.yml) action restores the whole copy into `assets`, and
 [actions/fetch-assets](actions/fetch-assets/action.yml), for a workflow outside this framework, restores the assets
-it names. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
+it names. `prefetch_assets` takes the key as its `encryption-key` input. `actions/fetch-assets` takes it from
+`CACHE_ENCRYPTION_KEY` in the calling step's environment, which a workflow sets on that step alone from the secret of
+that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
 told otherwise, started by its schedule or by hand and less than a day old, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
 request, never counts. While a run that would make a newer copy is queued or running, they wait for it, for up to 30
