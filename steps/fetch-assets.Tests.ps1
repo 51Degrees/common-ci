@@ -369,3 +369,111 @@ Describe 'fetch-assets.ps1 in GitHub Actions' {
         $global:FetchAssetsTest.Clones | Should -Be 1
     }
 }
+
+# The cloud service is the one exception to the shared copy, and calls
+# actions/fetch-assets with the data file license, cache and lazy. For it the
+# action keeps the Actions cache exactly as it did before the shared copy.
+Describe 'actions/fetch-assets for the cloud service' {
+    BeforeAll {
+        $script:ActionText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'actions' 'fetch-assets' 'action.yml')
+        $script:Steps = @{}
+        foreach ($step in $script:ActionText -split '(?m)^    - name: ') {
+            $script:Steps[($step -split '\r?\n')[0].Trim()] = $step
+        }
+
+        # The run block of the named step, without its indent.
+        function Get-StepScript ([string]$Name) {
+            $lines = ($script:Steps[$Name] -split '(?m)^      run: \|\r?\n', 2)[1] -split '\r?\n'
+            $script = foreach ($line in $lines) {
+                if ($line.Trim() -and -not $line.StartsWith('        ')) { break }
+                if ($line.Length -ge 8) { $line.Substring(8) } else { '' }
+            }
+            $script -join "`n"
+        }
+
+        # The Hash inputs step as it was before the shared copy, which keyed
+        # the cloud service's entries. It read every input through toJSON.
+        $script:Before = (
+            '$sha1 = [Security.Cryptography.SHA1Managed]::new()',
+            '$key = ($env:_51DEGREES_INPUTS | ConvertFrom-Json -AsHashtable).GetEnumerator().Where({$_.Key -ne ''lazy'' -and $_.Value}).ForEach({$_.Value}) | Sort-Object | Join-String -Separator `n',
+            '$hash = [Convert]::ToHexString($sha1.ComputeHash([Text.Encoding]::Utf8.GetBytes($key)))',
+            '"key=$(Get-Date -Format FileDate)-$hash" >> $env:GITHUB_OUTPUT'
+        ) -join "`n"
+
+        # Runs a script with these names in the environment and gives what it
+        # wrote to GITHUB_OUTPUT.
+        function Invoke-WithOutput ([string]$Script, [hashtable]$Environment) {
+            $file = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-key-$(New-Guid)"
+            $saved = @{}
+            foreach ($name in @($Environment.Keys) + 'GITHUB_OUTPUT') {
+                $saved[$name] = [Environment]::GetEnvironmentVariable($name)
+            }
+            try {
+                foreach ($name in $Environment.Keys) { [Environment]::SetEnvironmentVariable($name, $Environment[$name]) }
+                $env:GITHUB_OUTPUT = $file
+                & ([scriptblock]::Create($Script))
+                Get-Content -Raw -LiteralPath $file
+            } finally {
+                foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
+                if (Test-Path -LiteralPath $file) { [IO.File]::Delete($file) }
+            }
+        }
+    }
+
+    # The asset lists of the cloud service's three workflows, as a YAML block
+    # gives them, with the trailing line break.
+    It 'keys the cache as before for <Name>' -ForEach @(
+        @{ Name = 'CI'; Assets = "TAC-HashV41.hash`n51Degrees-EnterpriseIpiV41.ipi`n20000 Evidence Records.yml`n"; Cache = 'true'; Lazy = '' }
+        @{ Name = 'Publish'; Assets = "TAC-HashV41.hash`n51Degrees-EnterpriseIpiV41.ipi`n"; Cache = 'true'; Lazy = 'true' }
+        @{ Name = 'Full Image CI called by Publish'; Assets = "TAC-HashV41.hash`n51Degrees-EnterpriseIpiV41.ipi`n"; Cache = 'true'; Lazy = '' }
+    ) {
+        $inputs = [ordered]@{ assets = $Assets; cache = $Cache; lazy = $Lazy } | ConvertTo-Json -Compress
+        $before = Invoke-WithOutput $script:Before @{ _51DEGREES_INPUTS = $inputs }
+        $now = Invoke-WithOutput (Get-StepScript 'Hash inputs') @{ _51DEGREES_ASSETS = $Assets; _51DEGREES_CACHE = $Cache }
+        $now | Should -Match '^key=\d{8}-[0-9A-F]{40}\s*$'
+        $now | Should -Be $before
+    }
+
+    It 'restores, downloads and saves as before, only when the license is given' {
+        $script:Steps['Hash inputs'] | Should -Match "if: steps\.source\.outputs\.download == 'true' && inputs\.cache == 'true'"
+        $restore = $script:Steps['Restore cache']
+        $restore | Should -Match "if: steps\.source\.outputs\.download == 'true' && inputs\.cache == 'true'"
+        $restore | Should -Match 'uses: actions/cache/restore@v5'
+        $restore | Should -Match 'key: \$\{\{ steps\.hash-inputs\.outputs\.key \}\}'
+        $restore | Should -Match '(?m)^\s+path: assets\s*$'
+        $restore | Should -Match 'enableCrossOsArchive: true'
+        $restore | Should -Match "lookup-only: \$\{\{ inputs\.lazy == 'true' \}\}"
+        $script:Steps['Download the assets'] | Should -Match "if: steps\.source\.outputs\.download == 'true' && \(!inputs\.lazy \|\| steps\.cache-restore\.outputs\.cache-hit != 'true'\)"
+        $save = $script:Steps['Save cache']
+        $save | Should -Match "if: steps\.source\.outputs\.download == 'true' && inputs\.cache == 'true' && steps\.cache-restore\.outputs\.cache-hit != 'true'"
+        $save | Should -Match 'uses: actions/cache/save@v5'
+        $save | Should -Match '(?m)^\s+path: assets\s*$'
+        $save | Should -Match 'enableCrossOsArchive: true'
+    }
+
+    # Only the cloud service's repository downloads. A license can reach a
+    # step in any other repository without the step asking for it, so there
+    # it fails the step, and a step with no license restores the shared copy.
+    It 'chooses <Expect> for <Name>' -ForEach @(
+        @{ Name = 'the cloud service with the license'; License = 'license'; Repository = '1159500696'; Expect = 'the download' }
+        @{ Name = 'another repository with the license'; License = 'license'; Repository = '1438229181'; Expect = 'a failure' }
+        @{ Name = 'another repository without it'; License = ''; Repository = '1438229181'; Expect = 'the shared copy' }
+        @{ Name = 'the cloud service without it'; License = ''; Repository = '1159500696'; Expect = 'the shared copy' }
+    ) {
+        $environment = @{ _51DEGREES_LICENSE_KEY = $License; GITHUB_REPOSITORY_ID = $Repository }
+        if ($Expect -eq 'a failure') {
+            $thrown = $null
+            try { Invoke-WithOutput (Get-StepScript 'Choose where the assets come from') $environment } catch { $thrown = "$_" }
+            $thrown | Should -Match 'only the cloud service''s builds download their own data files'
+            $thrown | Should -Match 'CACHE_ENCRYPTION_KEY'
+        } else {
+            $output = Invoke-WithOutput (Get-StepScript 'Choose where the assets come from') $environment
+            $output.Trim() | Should -Be ($Expect -eq 'the download' ? 'download=true' : 'download=false')
+        }
+    }
+    # Without them, a call that passes cache or lazy would get a warning.
+    It 'takes the cache and lazy inputs' {
+        $script:ActionText | Should -Match '(?m)^  cache:'
+        $script:ActionText | Should -Match '(?m)^  lazy:'
+    }
+}

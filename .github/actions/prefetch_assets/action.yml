@@ -4,9 +4,15 @@ description: >-
   common-ci's Nightly Shared Assets workflow downloads each day, decrypting
   the licensed files and checking every file against its SHA-256. It never
   downloads from the Distributor or the data repository, and saves nothing,
-  so a run without a copy less than a day old fails, naming the workflow to
+  so a run without a copy less than 48 hours old fails, naming the workflow to
   run.
 inputs:
+  assets:
+    description: >-
+      The assets to restore, one per line, by the names in common-ci's
+      steps/shared-assets.psd1. Every asset in the copy when empty.
+    required: false
+    default: ''
   encryption-key:
     description: >-
       The key the licensed files are encrypted with, from the
@@ -54,6 +60,12 @@ runs:
       shell: pwsh
       env:
         CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
+        _51DEGREES_ASSETS: ${{ inputs.assets }}
       run: |
         $ErrorActionPreference = 'Stop'
-        & "${{ github.action_path }}/../../../steps/shared-assets.ps1" -Restore
+        $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($names.Count -gt 0) {
+          & "${{ github.action_path }}/../../../steps/shared-assets.ps1" -Restore -Names $names
+        } else {
+          & "${{ github.action_path }}/../../../steps/shared-assets.ps1" -Restore
+        }
