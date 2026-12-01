@@ -31,17 +31,19 @@ jobs:
   SharedAssets:
     name: Shared Assets
     runs-on: ubuntu-latest
-    # The Enterprise IP Intelligence file alone is about 3 GB from the
-    # Distributor, which takes from about 7 minutes to well over 30 when the
-    # Distributor is busy.
-    timeout-minutes: 120
+    # The download step's limit, plus time for the other steps, which take
+    # under three minutes together.
+    timeout-minutes: 260
     steps:
       - name: Checkout Common
         uses: actions/checkout@v6
 
       # Every asset steps/shared-assets.psd1 names, from the Distributor with
-      # the data file license and from the data repository.
+      # the data file license and from the data repository. The Enterprise IP
+      # Intelligence file alone is about 3 GB, and the whole step has taken
+      # from 8 to 111 minutes, so it is allowed more than twice the slowest.
       - name: Download the assets
+        timeout-minutes: 240
         env:
           _51DEGREES_LICENSE_KEY: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
         run: |
