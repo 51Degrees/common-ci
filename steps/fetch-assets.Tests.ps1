@@ -451,6 +451,26 @@ Describe 'actions/fetch-assets for the cloud service' {
         $save | Should -Match 'enableCrossOsArchive: true'
     }
 
+    # Only the cloud service's repository downloads. A license can reach a
+    # step in any other repository without the step asking for it, so there
+    # it fails the step, and a step with no license restores the shared copy.
+    It 'chooses <Expect> for <Name>' -ForEach @(
+        @{ Name = 'the cloud service with the license'; License = 'license'; Repository = '1159500696'; Expect = 'the download' }
+        @{ Name = 'another repository with the license'; License = 'license'; Repository = '1438229181'; Expect = 'a failure' }
+        @{ Name = 'another repository without it'; License = ''; Repository = '1438229181'; Expect = 'the shared copy' }
+        @{ Name = 'the cloud service without it'; License = ''; Repository = '1159500696'; Expect = 'the shared copy' }
+    ) {
+        $environment = @{ _51DEGREES_LICENSE_KEY = $License; GITHUB_REPOSITORY_ID = $Repository }
+        if ($Expect -eq 'a failure') {
+            $thrown = $null
+            try { Invoke-WithOutput (Get-StepScript 'Choose where the assets come from') $environment } catch { $thrown = "$_" }
+            $thrown | Should -Match 'only the cloud service''s builds download their own data files'
+            $thrown | Should -Match 'CACHE_ENCRYPTION_KEY'
+        } else {
+            $output = Invoke-WithOutput (Get-StepScript 'Choose where the assets come from') $environment
+            $output.Trim() | Should -Be ($Expect -eq 'the download' ? 'download=true' : 'download=false')
+        }
+    }
     # Without them, a call that passes cache or lazy would get a warning.
     It 'takes the cache and lazy inputs' {
         $script:ActionText | Should -Match '(?m)^  cache:'

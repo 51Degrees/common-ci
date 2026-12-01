@@ -346,6 +346,15 @@ Describe 'The Nightly Shared Assets workflow' {
     }
 }
 
+Describe 'prefetch_assets restoring only some assets' {
+    It 'restores the assets it is given, or every asset when given none' {
+        $action = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' '.github' 'actions' 'prefetch_assets' 'action.yml')
+        $action | Should -Match "(?m)^  assets:(\r?\n    .*)*\r?\n    default: ''"
+        $action | Should -Match '_51DEGREES_ASSETS: \$\{\{ inputs\.assets \}\}'
+        $action | Should -Match 'shared-assets\.ps1" -Restore -Names \$names'
+        $action | Should -Match '(?s)if \(\$names\.Count -gt 0\).*else.*shared-assets\.ps1" -Restore\r?\n'
+    }
+}
 Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_assets', 'actions/fetch-assets') {
 
     BeforeAll {

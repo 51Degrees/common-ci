@@ -4,12 +4,13 @@ description: >-
   and test evidence that common-ci's Nightly Shared Assets workflow downloads
   each day, decrypting the licensed files and checking every file against its
   SHA-256. It does not download them and saves nothing, so an asset the copy
-  lacks, or a run without a copy less than a day old, fails the step. A
+  lacks, or a run without a copy less than 48 hours old, fails the step. A
   licensed file is decrypted with CACHE_ENCRYPTION_KEY, which the calling step
   sets in its environment from the secret of that name. The one exception is
   the cloud service, whose builds give the data file license in
   _51DEGREES_LICENSE_KEY and download the assets themselves, with cache and
-  lazy as they always have.
+  lazy as they always have. Any other repository that gives the license fails
+  the step and downloads nothing.
 inputs:
   assets:
     description: >-
@@ -18,15 +19,15 @@ inputs:
     required: true
   cache:
     description: >-
-      Only with the data file license, true keeps the downloaded assets in
-      the calling repository's Actions cache, under a key of the day and the
-      assets, and restores them from there on a hit. No effect otherwise.
+      Only for the cloud service, with the data file license, true keeps the
+      downloaded assets in its own Actions cache, under a key of the day and
+      the assets, and restores them from there on a hit. No effect otherwise.
     required: false
   lazy:
     description: >-
-      Only with the data file license and cache, true looks the day's entry
-      up without restoring it, and downloads nothing on a hit. No effect
-      otherwise.
+      Only for the cloud service, with the data file license and cache, true
+      looks the day's entry up without restoring it, and downloads nothing on
+      a hit. No effect otherwise.
     required: false
   github-token:
     description: A token that reads common-ci's workflow runs and artifacts.
@@ -49,13 +50,22 @@ runs:
     # download their own data files in CI and when they publish, so that the
     # service works with the latest files as soon as they are out each day,
     # and they give the data file license in _51DEGREES_LICENSE_KEY to say so.
-    # Every other caller restores the shared copy and gives no license.
+    # Only the cloud service's repository, known by its id so that its name
+    # is not needed here, takes that path. Any other repository that gives
+    # the license fails here and downloads nothing, as a license can reach a
+    # step without the step asking for it. One that gives none restores the
+    # shared copy.
     - name: Choose where the assets come from
       id: source
       shell: pwsh
       run: |
-        $download = -not [string]::IsNullOrWhiteSpace($env:_51DEGREES_LICENSE_KEY)
-        "download=$("$download".ToLower())" >> $env:GITHUB_OUTPUT
+        $ErrorActionPreference = 'Stop'
+        $CloudRepositoryId = '1159500696'
+        $licensed = -not [string]::IsNullOrWhiteSpace($env:_51DEGREES_LICENSE_KEY)
+        if ($licensed -and $env:GITHUB_REPOSITORY_ID -ne $CloudRepositoryId) {
+          throw "This step has the data file license in _51DEGREES_LICENSE_KEY, and only the cloud service's builds download their own data files. Every other repository restores the one shared copy that common-ci's Nightly Shared Assets workflow downloads each day, so remove _51DEGREES_LICENSE_KEY from this step, and give it CACHE_ENCRYPTION_KEY in its environment to restore a licensed file."
+        }
+        "download=$("$licensed".ToLower())" >> $env:GITHUB_OUTPUT
 
     - name: Find the shared assets
       id: find

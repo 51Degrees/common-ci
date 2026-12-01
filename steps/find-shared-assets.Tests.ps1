@@ -98,10 +98,22 @@ Describe 'find-shared-assets.ps1' {
         Invoke-Step | Should -Be '2'
     }
 
-    It 'fails naming the workflow to run when the newest copy is a day old' {
-        $script:Test.Polls = @(, @(New-Run 2 24.5))
+    # The day before's copy serves until the day's is ready.
+    It 'gives the day before''s copy while it is less than 48 hours old' {
+        $script:Test.Polls = @(, @(New-Run 2 30))
         $script:Test.Artifacts = @{ 2 = @{ name = 'shared-assets'; expired = $false } }
-        { Invoke-Step } | Should -Throw '*less than 24 hours old*gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci --ref main*'
+        Invoke-Step | Should -Be '2'
+    }
+
+    It 'fails naming the workflow to run when the newest copy is two days old' {
+        $script:Test.Polls = @(, @(New-Run 2 48.5))
+        $script:Test.Artifacts = @{ 2 = @{ name = 'shared-assets'; expired = $false } }
+        { Invoke-Step } | Should -Throw '*less than 48 hours old*gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci --ref main*'
+    }
+
+    It 'looks again every two minutes while it waits' {
+        (Get-Content -Raw -LiteralPath $script:Step) | Should -Match '\[int\]\$PollSeconds = 120'
+        (Get-Content -Raw -LiteralPath $script:Step) | Should -Match '\[int\]\$MaxAgeHours = 48'
     }
 
     It 'fails when there are no runs' {
@@ -112,9 +124,9 @@ Describe 'find-shared-assets.ps1' {
     It 'waits for a run that is making a copy, then gives it' {
         # The comma keeps each poll's list a list of its own.
         $script:Test.Polls = @(
-            , @((New-Run 3 0.1 -Status queued -Conclusion ''), (New-Run 2 25))
-            , @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 25))
-            , @((New-Run 3 0.1), (New-Run 2 25))
+            , @((New-Run 3 0.1 -Status queued -Conclusion ''), (New-Run 2 49))
+            , @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 49))
+            , @((New-Run 3 0.1), (New-Run 2 49))
         )
         $script:Test.Artifacts = @{
             3 = @{ name = 'shared-assets'; expired = $false }
@@ -125,7 +137,7 @@ Describe 'find-shared-assets.ps1' {
     }
 
     It 'fails naming the run when it is still making the copy after the wait' {
-        $script:Test.Polls = @(, @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 25)))
+        $script:Test.Polls = @(, @((New-Run 3 0.1 -Status in_progress -Conclusion ''), (New-Run 2 49)))
         { Invoke-Step @{ WaitMinutes = 0 } } | Should -Throw '*run 3 *still in_progress after 0 minutes*'
     }
 }

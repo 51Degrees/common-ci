@@ -18,9 +18,9 @@ on:
 permissions:
   contents: read
 
-# One copy at a time, so two runs never download together.
+# One run at a time on each branch, so two runs there never download together.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
