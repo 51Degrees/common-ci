@@ -1,0 +1,62 @@
+name: Nightly Shared Assets
+
+# Downloads the data files and test evidence every repository's tests read,
+# once a day, into the one copy that every repository, branch, pull request
+# and run uses. Nothing else downloads them in GitHub Actions. The licensed
+# files are encrypted with the CACHE_ENCRYPTION_KEY organization secret, the
+# free files are kept as they are, and the SHA-256 of each is recorded. The
+# copy is published as the shared-assets artifact of the run, which the
+# prefetch_assets action and actions/fetch-assets restore and check.
+
+on:
+  schedule:
+    # Before the first nightly of any repository, which starts at 00:35 UTC.
+    - cron: '5 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One copy at a time, so two runs never download together.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  SharedAssets:
+    name: Shared Assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+
+      # Every asset steps/shared-assets.psd1 names, from the Distributor with
+      # the data file license and from the data repository.
+      - name: Download the assets
+        env:
+          _51DEGREES_LICENSE_KEY: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
+        run: |
+          $assets = (Import-PowerShellDataFile ./steps/shared-assets.psd1).Assets
+          ./steps/fetch-assets.ps1 -Download -Assets $assets
+
+      - name: Encrypt the licensed assets
+        env:
+          CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+        run: ./steps/shared-assets.ps1 -Save
+
+      # The encrypted files do not compress, so the artifact is not
+      # compressed. It is kept two days, enough for any run to find the
+      # newest copy.
+      - name: Publish the shared assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: shared-assets
+          path: shared-assets
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
