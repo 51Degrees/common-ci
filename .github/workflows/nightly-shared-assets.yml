@@ -30,7 +30,10 @@ jobs:
   SharedAssets:
     name: Shared Assets
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The Enterprise IP Intelligence file alone is about 3 GB from the
+    # Distributor, which takes from about 7 minutes to well over 30 when the
+    # Distributor is busy.
+    timeout-minutes: 120
     steps:
       - name: Checkout Common
         uses: actions/checkout@v6
