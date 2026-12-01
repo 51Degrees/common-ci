@@ -30,6 +30,7 @@ on:
         type: boolean
         default: false
       cache-assets:
+        description: 'Restore the shared copy of the assets, which common-ci''s Nightly Shared Assets workflow downloads once a day, in each test job'
         type: boolean
         default: false
       common-ci-ref:
@@ -66,7 +67,6 @@ jobs:
   Configure:
     runs-on: ubuntu-latest
     outputs:
-      asset_cache_key: ${{ steps.prefetch-assets.outputs.cache-key }}
       options: ${{ steps.configure.outputs.options }}
       runperformance: ${{ steps.configure.outputs.runperformance }}
       version: ${{ steps.configure.outputs.version }}
@@ -134,18 +134,6 @@ jobs:
           } else {
             ./steps/check-release-interval.ps1 -RepoName $env:_51DEGREES_REPO_NAME -Repository $env:_51DEGREES_REPOSITORY -HowToAllow $HowToAllow
           }
-
-      - name: Prefetch assets
-        id: prefetch-assets
-        if: inputs.cache-assets
-        uses: ./.github/actions/prefetch_assets
-        with:
-          repo: ${{ inputs.repo-name }}
-          secrets: ${{ toJSON(secrets) }}
-          vars: ${{ toJSON(vars) }}
-          license-key: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
-          encryption-key: ${{ secrets.CACHE_ENCRYPTION_KEY }}
-          save-free-data: true
 
   PreBuild:
     needs: Configure
@@ -295,23 +283,17 @@ jobs:
           language: ${{ matrix.options.Language }}
           version: ${{ matrix.options.LanguageVersion }}
 
-      # Only an entry that tests the package has the common-ci checkout the
-      # decrypting step runs from, and only it reads the assets.
-      - name: Restore Asset Cache
-        if: ${{ needs.configure.outputs.asset_cache_key && matrix.options.packagerequirement }}
-        uses: actions/cache/restore@v5
+      # The assets come from the one copy common-ci's Nightly Shared Assets
+      # workflow downloads each day, made by the branch of common-ci this run
+      # uses. Only an entry that tests the package has the common-ci checkout
+      # the action runs from, and only it reads the assets.
+      - name: Restore the shared assets
+        if: ${{ inputs.cache-assets && matrix.options.packagerequirement }}
+        uses: ./.github/actions/prefetch_assets
         with:
-          key: ${{ needs.configure.outputs.asset_cache_key }}
-          path: asset-cache
-          enableCrossOsArchive: true
-
-      # The free files come out of the cache as they are, and every other
-      # file is decrypted with the key it was saved with.
-      - name: Decrypt Asset Cache
-        if: ${{ needs.configure.outputs.asset_cache_key && matrix.options.packagerequirement }}
-        env:
-          CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
-        run: ./steps/asset-cache.ps1 -Restore
+          encryption-key: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+          github-token: ${{ secrets.CI_ACCESS_TOKEN }}
+          common-ci-branch: ${{ inputs.common-ci-ref || 'main' }}
 
       # The CI secrets the repository's own build and test scripts read, as
       # its ci/ci-secrets.psd1 lists them on the branch this job builds.
@@ -339,8 +321,8 @@ jobs:
           # Through env rather than inline, so the branch name is never
           # parsed as PowerShell.
           _51DEGREES_EXAMPLES_BRANCH: ${{ inputs.examples-branch }}
-          # The data file license, for the data file downloads and the data
-          # file update example tests that this step runs.
+          # The data file license, for the data file update example tests
+          # that this step runs.
           _51DEGREES_LICENSE_KEY: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
         run: |
           $DryRun = [bool]::Parse( "${{ inputs.dryrun }}" )

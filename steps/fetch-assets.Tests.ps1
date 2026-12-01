@@ -56,7 +56,7 @@ foreach ($file in $Name) {
         $runnerTemp = $env:RUNNER_TEMP
         $env:RUNNER_TEMP = "$($test.Work)/runner-temp"
         try {
-            & $script:Step -Assets $Asset
+            & $script:Step -Assets $Asset -Download
         } finally {
             $env:RUNNER_TEMP = $runnerTemp
             Pop-Location
@@ -125,7 +125,7 @@ Describe 'fetch-assets.ps1 with the data repository' {
         New-Item -ItemType Directory -Path $work | Out-Null
         Push-Location $work
         try {
-            & $script:Step -Assets 'ip-intelligence-evidence.yml'
+            & $script:Step -Assets 'ip-intelligence-evidence.yml' -Download
         } finally {
             Pop-Location
             $env:RUNNER_TEMP = $runnerTemp
@@ -172,7 +172,7 @@ Set-Content -Path $FullFilePath -Value 'downloaded'
             New-Item -ItemType Directory -Path $script:Work | Out-Null
             Push-Location $script:Work
             try {
-                return (& $script:KeyStep -Assets $Asset 6>&1 | Out-String)
+                return (& $script:KeyStep -Assets $Asset -Download 6>&1 | Out-String)
             } finally {
                 Pop-Location
             }
@@ -288,7 +288,7 @@ Remove-Item -Recurse -Force -LiteralPath $content
         $full = $_ -ne ''
         Push-Location $script:Work
         try {
-            & $script:CsvStep -Assets '51Degrees.csv' -FullCsv:$full 6>&1 | Out-Null
+            & $script:CsvStep -Assets '51Degrees.csv' -FullCsv:$full -Download 6>&1 | Out-Null
         } finally {
             Pop-Location
         }
@@ -300,178 +300,72 @@ Remove-Item -Recurse -Force -LiteralPath $content
     }
 }
 
-Describe 'actions/fetch-assets' {
-    BeforeAll {
-        $script:Action = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'actions' 'fetch-assets' 'action.yml')
+# In GitHub Actions the assets come from the shared copy alone. Only the
+# Nightly Shared Assets workflow passes -Download.
+Describe 'fetch-assets.ps1 in GitHub Actions' {
+
+    BeforeEach {
+        $script:SavedActions = $env:GITHUB_ACTIONS
+        $global:FetchAssetsTest.Clones = 0
+        $script:Work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-actions-$(New-Guid)"
+        New-Item -ItemType Directory -Path "$script:Work/assets" | Out-Null
     }
 
-    It 'takes no key or address as an input, apart from the cache encryption key and the key of a cache entry' {
-        $script:Action -replace '(?m)^  (encryption|cache)-key:', '' |
-            Should -Not -Match '-(key|url):' -Because 'the license comes from the job environment as _51DEGREES_LICENSE_KEY'
+    AfterEach {
+        $env:GITHUB_ACTIONS = $script:SavedActions
+        Remove-Item -Recurse -Force $script:Work -ErrorAction SilentlyContinue
     }
 
-    # The key it was given, or the one it worked out when the restore found
-    # that entry or the step made one to save. Otherwise empty, so a later
-    # job never restores an entry that was not saved.
-    It 'gives the key of its cache entry as an output only when the entry exists' {
-        $value = [regex]::Escape("value: `${{ inputs.cache-key || ((steps.cache-restore.outputs.cache-hit == 'true' || steps.confirm-save.outputs.cache-hit == 'true') && steps.hash-inputs.outputs.key) || '' }}")
-        $script:Action | Should -Match "(?m)^outputs:\r?\n  cache-key:\r?\n(    #.*\r?\n)*    $value\r?$"
-    }
-
-    # The save step only warns when it fails, so the output takes the key
-    # from a lookup of the entry after the save.
-    It 'looks the saved entry up before giving its key' {
-        $script:Action | Should -Match "(?s)- name: Save cache.*- name: Confirm the saved entry\s+id: confirm-save\s+if: \$\{\{ steps\.encrypt-assets\.outputs\.ready == 'true' \}\}\s+uses: actions/cache/restore@v5\s+with:\s+key: \$\{\{ steps\.hash-inputs\.outputs\.key \}\}"
-        ($script:Action -split '- name: Confirm the saved entry', 2)[1] -split '(?m)^    - name: ' |
-            Select-Object -First 1 | Should -Match 'lookup-only: true'
-    }
-
-    # A later job passes an earlier job's cache-key output back in, and then
-    # takes every asset from that entry and downloads none.
-    It 'given the key of a cache entry, restores that entry or fails, and never fetches or saves' {
-        $steps = @{}
-        foreach ($step in $script:Action -split '(?m)^    - name: ') {
-            $steps[($step -split '\r?\n')[0].Trim()] = $step
+    It 'fails for an asset missing from ./assets, naming the workflow, and downloads nothing' {
+        $env:GITHUB_ACTIONS = 'true'
+        Push-Location $script:Work
+        try {
+            { & $script:Step -Assets '51Degrees-LiteV4.1.hash' } |
+                Should -Throw "*'51Degrees-LiteV4.1.hash' is not in ./assets*Nightly Shared Assets*"
+        } finally {
+            Pop-Location
         }
-        $steps['Hash inputs'] | Should -Match "if: \$\{\{ inputs\.cache == 'true' && inputs\.cache-key == '' \}\}"
-        $steps['Restore cache'] | Should -Match 'key: \$\{\{ inputs\.cache-key \|\| steps\.hash-inputs\.outputs\.key \}\}'
-        $steps['Restore cache'] | Should -Match "lookup-only: \$\{\{ inputs\.lazy == 'true' && inputs\.cache-key == '' \}\}"
-        $steps['Restore cache'] | Should -Match "fail-on-cache-miss: \$\{\{ inputs\.cache-key != '' \}\}"
-        $steps['Decrypt assets'] | Should -Match "inputs\.cache-key != ''"
-        $steps['Check the restored assets'] | Should -Match "if: \$\{\{ inputs\.cache-key != '' \}\}"
-        $steps['Check the restored assets'] | Should -Match 'throw '
-        $steps['Fetch assets'] | Should -Match "if: \$\{\{ inputs\.cache-key == '' && "
-        $steps['Encrypt assets'] | Should -Match "inputs\.cache-key == '' && "
-        $steps['List the cache entry'] | Should -Match "if: \$\{\{ inputs\.cache-key != '' && steps\.cache-restore\.outputs\.cache-hit == 'true' \}\}"
-        $steps['Check the restored assets'] | Should -Match '_51DEGREES_ENTRY: \$\{\{ steps\.list-entry\.outputs\.held \}\}'
-        $script:Action | Should -Match '(?s)- name: Restore cache.*- name: List the cache entry.*- name: Decrypt assets.*- name: Check the restored assets.*- name: Fetch assets'
+        $global:FetchAssetsTest.Clones | Should -Be 0
+        "$script:Work/assets/51Degrees-LiteV4.1.hash" | Should -Not -Exist
     }
 
-    It 'keys the cache on the assets and the cache input alone, never on the encryption key' {
-        $hash = ($script:Action -split '- name: Restore cache')[0]
-        $hash | Should -Not -Match 'toJSON\(inputs\)|inputs\.encryption-key'
-    }
-
-    It 'hands the encryption key only to the steps that encrypt and decrypt the cache' {
-        foreach ($step in $script:Action -split '(?m)^    - name: ') {
-            if ($step -notmatch 'inputs\.encryption-key') { continue }
-            $step | Should -Match 'asset-cache\.ps1" -(Save|Restore)'
-            $step | Should -Match 'CACHE_ENCRYPTION_KEY: \$\{\{ inputs\.encryption-key \}\}'
+    It 'fails for a licensed asset before it looks for the license' {
+        $env:GITHUB_ACTIONS = 'true'
+        Push-Location $script:Work
+        try {
+            { & $script:Step -Assets 'TAC-HashV41.hash' } | Should -Throw "*is not in ./assets*"
+        } finally {
+            Pop-Location
         }
     }
 
-    # The restore, the save and the lookup that confirms the save.
-    It 'saves and restores the asset-cache folder, after it is encrypted' {
-        $script:Action | Should -Not -Match '(?m)^\s+path: assets\s*$'
-        @([regex]::Matches($script:Action, '(?m)^\s+path: asset-cache\s*$')).Count | Should -Be 3
-        $script:Action | Should -Match "(?s)- name: Encrypt assets.*- name: Save cache\s+if: \$\{\{ steps\.encrypt-assets\.outputs\.ready == 'true' \}\}"
-        $script:Action | Should -Match '(?s)- name: Restore cache.*- name: Decrypt assets.*- name: Fetch assets'
-    }
-
-    It 'passes the step only the assets' {
-        $script:Action | Should -Match 'fetch-assets\.ps1" -Assets \(\$env:_51DEGREES_ASSETS\.Trim\(\) -split "`n"\)\r?\n'
-    }
-}
-
-# The scripts of the action's steps that check a restored entry, run as the
-# runner runs them, in a folder of their own.
-Describe 'actions/fetch-assets checking a restored cache entry' {
-    BeforeAll {
-        $script:ActionText = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'actions' 'fetch-assets' 'action.yml')
-
-        # The run block of the named step, without its indent.
-        function Get-StepScript ([string]$Name) {
-            $step = ($script:ActionText -split '(?m)^    - name: ') | Where-Object { $_.StartsWith($Name) }
-            $lines = ($step -split '(?m)^      run: \|\r?\n', 2)[1] -split '\r?\n'
-            $script = foreach ($line in $lines) {
-                if ($line.Trim() -and -not $line.StartsWith('        ')) { break }
-                if ($line.Length -ge 8) { $line.Substring(8) } else { '' }
-            }
-            $script -join "`n"
+    It 'uses an asset the shared copy restored' {
+        $env:GITHUB_ACTIONS = 'true'
+        Set-Content -LiteralPath "$script:Work/assets/51Degrees-LiteV4.1.hash" -Value 'restored'
+        Push-Location $script:Work
+        try {
+            & $script:Step -Assets '51Degrees-LiteV4.1.hash' 6>$null
+        } finally {
+            Pop-Location
         }
-
-        # Runs the named step's script in a new folder with these names in the
-        # environment, after Setup has run there, and gives its output and
-        # exit code.
-        function Invoke-StepScript ([string]$Name, [hashtable]$Environment, [scriptblock]$Setup) {
-            $work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-step-$(New-Guid)"
-            New-Item -ItemType Directory -Path $work | Out-Null
-            $file = Join-Path $work 'step.ps1'
-            Set-Content -LiteralPath $file -Value (Get-StepScript $Name)
-            $before = @{}
-            foreach ($key in $Environment.Keys) {
-                $before[$key] = [Environment]::GetEnvironmentVariable($key)
-                [Environment]::SetEnvironmentVariable($key, $Environment[$key])
-            }
-            Push-Location $work
-            try {
-                if ($Setup) { & $Setup }
-                $output = @(pwsh -NoProfile -NonInteractive -File $file 2>&1 | ForEach-Object { "$_" })
-                [pscustomobject]@{ Output = $output -join "`n"; ExitCode = $LASTEXITCODE; Work = $work }
-            } finally {
-                Pop-Location
-                foreach ($key in $before.Keys) {
-                    [Environment]::SetEnvironmentVariable($key, $before[$key])
-                }
-            }
-        }
-
-        $script:Assets = "Free.hash`nPaid.ipi`n"
+        Get-Content "$script:Work/assets/51Degrees-LiteV4.1.hash" | Should -Be 'restored'
+        $global:FetchAssetsTest.Clones | Should -Be 0
     }
 
-    It 'lists the free files and the encrypted files the entry holds' {
-        $outputFile = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-output-$(New-Guid)"
-        $result = Invoke-StepScript 'List the cache entry' @{ GITHUB_OUTPUT = $outputFile } {
-            New-Item -ItemType Directory -Path asset-cache | Out-Null
-            Set-Content -LiteralPath asset-cache/Free.hash -Value 'free'
-            Set-Content -LiteralPath asset-cache/Paid.ipi.enc -Value 'encrypted'
-            Set-Content -LiteralPath asset-cache/encrypted.json -Value '{"Paid.ipi":"00"}'
+    It 'downloads outside GitHub Actions without -Download' {
+        $env:GITHUB_ACTIONS = $null
+        $runnerTemp = $env:RUNNER_TEMP
+        $env:RUNNER_TEMP = $null
+        $global:FetchAssetsTest.Calls = 0
+        $global:FetchAssetsTest.Failures = 0
+        Push-Location $script:Work
+        try {
+            & $script:Step -Assets 'ip-intelligence-evidence.yml' 6>$null
+        } finally {
+            Pop-Location
+            $env:RUNNER_TEMP = $runnerTemp
         }
-        $result.ExitCode | Should -Be 0
-        Get-Content -Raw -LiteralPath $outputFile | Should -Be "held=[`"Free.hash`",`"Paid.ipi`"]$([Environment]::NewLine)"
-        Remove-Item -Force -LiteralPath $outputFile
-    }
-
-    It 'passes when every asset was restored' {
-        $result = Invoke-StepScript 'Check the restored assets' @{
-            _51DEGREES_ASSETS = $script:Assets; _51DEGREES_CACHE = 'true'; _51DEGREES_ENTRY = '["Free.hash","Paid.ipi"]'
-        } {
-            New-Item -ItemType Directory -Path assets | Out-Null
-            Set-Content -LiteralPath assets/Free.hash -Value 'free'
-            Set-Content -LiteralPath assets/Paid.ipi -Value 'paid'
-        }
-        $result.ExitCode | Should -Be 0
-    }
-
-    It 'says the entry holds an asset encrypted when it was not decrypted' {
-        $result = Invoke-StepScript 'Check the restored assets' @{
-            _51DEGREES_ASSETS = $script:Assets; _51DEGREES_CACHE = 'true'; _51DEGREES_ENTRY = '["Free.hash","Paid.ipi"]'
-        } {
-            New-Item -ItemType Directory -Path assets | Out-Null
-            Set-Content -LiteralPath assets/Free.hash -Value 'free'
-        }
-        $result.ExitCode | Should -Not -Be 0
-        $result.Output | Should -Match '::error::The asset cache entry holds Paid\.ipi encrypted, and they were not decrypted, because encryption-key was not given or is not the key'
-        $result.Output | Should -Not -Match 'does not hold'
-    }
-
-    It 'says the entry does not hold an asset that it lacks' {
-        $result = Invoke-StepScript 'Check the restored assets' @{
-            _51DEGREES_ASSETS = $script:Assets; _51DEGREES_CACHE = 'true'; _51DEGREES_ENTRY = '["Free.hash"]'
-        } {
-            New-Item -ItemType Directory -Path assets | Out-Null
-            Set-Content -LiteralPath assets/Free.hash -Value 'free'
-        }
-        $result.ExitCode | Should -Not -Be 0
-        $result.Output | Should -Match '::error::The asset cache entry does not hold Paid\.ipi\.'
-        $result.Output | Should -Not -Match 'encrypted'
-    }
-
-    It 'fails when cache-key is given without cache' {
-        $result = Invoke-StepScript 'Check the restored assets' @{
-            _51DEGREES_ASSETS = $script:Assets; _51DEGREES_CACHE = ''; _51DEGREES_ENTRY = ''
-        } {}
-        $result.ExitCode | Should -Not -Be 0
-        $result.Output | Should -Match 'cache-key needs cache set to true'
+        "$script:Work/assets/ip-intelligence-evidence.yml" | Should -Exist
+        $global:FetchAssetsTest.Clones | Should -Be 1
     }
 }

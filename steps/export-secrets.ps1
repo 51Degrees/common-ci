@@ -19,7 +19,7 @@
     only to a job that signs. The names under Data are never exported, because
     the steps that download the data files set _51DEGREES_LICENSE_KEY from
     them. Nor are the names under Cache, which only the steps that encrypt and
-    decrypt the asset cache take.
+    decrypt the shared copy of the assets take.
 
     Nothing is renamed, filled from another name or defaulted.
 

@@ -1,8 +1,19 @@
 param (
     [Parameter(Mandatory)][string[]]$Assets,
-    [switch]$FullCsv
+    [switch]$FullCsv,
+    # Downloads an asset that is not in ./assets even in GitHub Actions. Only
+    # the Nightly Shared Assets workflow passes it, and actions/fetch-assets
+    # for the cloud service, the one exception to the shared copy.
+    [switch]$Download
 )
 $ErrorActionPreference = "Stop"
+
+# In GitHub Actions the assets come from the one copy the Nightly Shared
+# Assets workflow downloads each day, which the prefetch_assets action and
+# actions/fetch-assets restore into ./assets. A run never downloads a copy of
+# its own, so an asset missing from ./assets fails. Elsewhere, as on a
+# developer's machine, a missing asset is downloaded.
+$mayDownload = $Download -or $env:GITHUB_ACTIONS -ne 'true'
 
 # The licensed files come from the Distributor with the license key in
 # _51DEGREES_LICENSE_KEY, which the step that downloads sets from the source
@@ -55,8 +66,11 @@ function Get-FromData {
 
 foreach ($asset in $Assets) {
     if (Test-Path $cache/$asset) {
-        Write-Host "Asset '$asset' already present in cache, skipping download"
+        Write-Host "Asset '$asset' is already in ./assets"
         continue
+    }
+    if (-not $mayDownload) {
+        throw "'$asset' is not in ./assets. In GitHub Actions the assets come only from the shared copy that common-ci's Nightly Shared Assets workflow (.github/workflows/nightly-shared-assets.yml) downloads once a day, and a run never downloads its own. Restore that copy first with the prefetch_assets action or actions/fetch-assets, and add an asset the copy lacks to steps/shared-assets.psd1."
     }
     if (-not (Test-Licensed $asset)) {
         throw "'$asset' needs the data license key, and _51DEGREES_LICENSE_KEY is not set. The step that downloads sets it from the source secret that carries the products, which for the data files is LICENSE_KEY_V4TAC_IPIV4ENTERPRISE."
