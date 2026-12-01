@@ -13,7 +13,7 @@ BeforeDiscovery {
     $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $Workflows = @(Get-ChildItem (Join-Path $root '.github/workflows') -Filter '*.yml')
     $Actions = @(Get-ChildItem (Join-Path $root '.github/actions'), (Join-Path $root 'actions') -Recurse -Filter 'action.yml')
-    $ScriptRunningActions = @($Actions | Where-Object { (Get-Content -Raw $_.FullName) -cmatch 'ci/fetch-assets\.ps1' })
+    $RestoringActions = @($Actions | Where-Object { (Get-Content -Raw $_.FullName) -cmatch 'shared-assets\.ps1" -Restore' })
 }
 
 BeforeAll {
@@ -36,13 +36,35 @@ BeforeAll {
         return $jobs
     }
 
-    # The steps of a job as a list of texts. A step starts at '- name:' or
-    # '- uses:' at the steps indentation.
+    # The steps of a job or an action as a list of texts. A step starts at a
+    # '- ' at the indentation of the first item under 'steps:', and the list
+    # ends at the first line, other than a comment, indented less than that.
     function Get-Steps ([string]$JobText) {
         $steps = @()
         $current = $null
+        $inSteps = $false
+        $indent = $null
         foreach ($line in $JobText -split "`n") {
-            if ($line -cmatch '^      - (name|uses|id|if|run|env|with|shell):') {
+            if (-not $inSteps) {
+                if ($line -cmatch '^\s*steps:\s*$') { $inSteps = $true; $indent = $null }
+                continue
+            }
+            if ($line -match '^\s*(#.*)?$') {
+                if ($null -ne $current) { $current += "$line`n" }
+                continue
+            }
+            $width = $line.Length - $line.TrimStart().Length
+            if ($null -eq $indent) {
+                if ($line -cnotmatch '^\s*- ') { $inSteps = $false; continue }
+                $indent = $width
+            }
+            if ($width -lt $indent) {
+                if ($null -ne $current) { $steps += $current }
+                $current = $null
+                $inSteps = $false
+                continue
+            }
+            if ($width -eq $indent -and $line -cmatch '^\s*- ') {
                 if ($null -ne $current) { $steps += $current }
                 $current = ''
             }
@@ -52,6 +74,12 @@ BeforeAll {
         return $steps
     }
 
+    # A step's text without its comment lines, so that a comment does not
+    # decide what the step runs.
+    function Get-Code ([string]$Step) {
+        return (($Step -split "`n") | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+    }
+
     # The jobs that run a caller's build, test or publish scripts, and so need
     # the secrets in the environment.
     $script:ExportingJobs = @('PreBuild', 'Build', 'Test', 'Package', 'BuildAndTest')
@@ -59,6 +87,10 @@ BeforeAll {
     # The data file license, which only the steps that download the data files
     # take.
     $script:Data = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'ci-secrets.psd1')).Data)
+
+    # The key the shared copy's licensed files are encrypted with, which only
+    # the steps that encrypt and decrypt them take.
+    $script:Cache = @((Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'ci-secrets.psd1')).Cache)
 }
 
 Describe 'Secrets in <_.Name>' -ForEach $Workflows {
@@ -67,11 +99,11 @@ Describe 'Secrets in <_.Name>' -ForEach $Workflows {
         $script:Jobs = Get-Jobs $_.FullName
     }
 
-    It 'hands the secrets context only to the export step and the asset prefetch' {
+    It 'hands the secrets context only to the export step' {
         foreach ($name in $script:Jobs.Keys) {
             foreach ($step in Get-Steps $script:Jobs[$name]) {
                 if ($step -cnotmatch 'toJSON\(secrets\)') { continue }
-                ($step -cmatch 'export-secrets\.ps1' -or $step -cmatch 'prefetch_assets') |
+                ($step -cmatch 'export-secrets\.ps1') |
                     Should -BeTrue -Because "a step of $name takes the secrets context without exporting it"
             }
         }
@@ -143,10 +175,11 @@ Describe 'Secrets in <_.Name>' -ForEach $Workflows {
     }
 
     # The automation token, CI_ACCESS_TOKEN, in a workflow that publishes
-    # the publishing token, PUBLISH_ACCESS_TOKEN, and the data file license.
-    It 'reads by name only the automation token, the publishing token where it publishes, and the data file license' {
+    # the publishing token, PUBLISH_ACCESS_TOKEN, the data file license, and
+    # the key the shared copy is encrypted with.
+    It 'reads by name only the automation token, the publishing token where it publishes, the data file license, and the cache key' {
         $text = Get-Content -Raw -LiteralPath $_.FullName
-        $tokens = @('CI_ACCESS_TOKEN') + $script:Data
+        $tokens = @('CI_ACCESS_TOKEN') + $script:Data + $script:Cache
         if ($_.Name -clike 'nightly-publish*.yml') { $tokens += 'PUBLISH_ACCESS_TOKEN' }
         foreach ($match in [regex]::Matches($text, '(?<![\w-])secrets\.([A-Za-z0-9_.-]+)')) {
             $match.Groups[1].Value | Should -BeIn $tokens -Because "$($match.Value) is not a token $($_.Name) reads by name"
@@ -160,11 +193,11 @@ Describe 'The data file license in <_.Name>' -ForEach $Workflows {
         $script:Jobs = Get-Jobs $_.FullName
     }
 
-    # The asset prefetch takes it as its license-key input, and the step that
-    # runs the build and test script or the test script sets it as
-    # _51DEGREES_LICENSE_KEY in its own env, for the data file downloads and
-    # the data file update example tests. No job takes it in its env, and no
-    # export step takes it.
+    # The step of the Nightly Shared Assets workflow that downloads the data
+    # files, and the step that runs the build and test script or the test
+    # script, for the data file update example tests, set it as
+    # _51DEGREES_LICENSE_KEY in their own env. No job takes it in its env, and
+    # no export step takes it.
     It 'hands the data file license only to the steps that download the data files' {
         foreach ($name in $script:Jobs.Keys) {
             $inSteps = 0
@@ -175,10 +208,12 @@ Describe 'The data file license in <_.Name>' -ForEach $Workflows {
                 }
                 if ($count -eq 0) { continue }
                 $inSteps += $count
+                $code = Get-Code $step
                 $step | Should -Not -Match 'export-secrets\.ps1' -Because "an export step of $name takes no data file license"
-                ($step -cmatch 'prefetch_assets' -or
-                    $step -cmatch 'nightly-pull-request\.build-and-test\.ps1|nightly-publish\.test\.ps1') |
+                ($code -cmatch 'fetch-assets\.ps1 -Download\b' -or
+                    $code -cmatch 'nightly-pull-request\.build-and-test\.ps1|nightly-publish\.test\.ps1') |
                     Should -BeTrue -Because "only the steps of $name that download the data files take the data file license"
+                $step | Should -Not -Match 'GITHUB_ENV' -Because "a step of $name that takes the data file license keeps it to itself"
             }
             $inJob = 0
             foreach ($license in $script:Data) {
@@ -194,8 +229,8 @@ Describe 'The data file license in <_.Name>' -ForEach $Workflows {
         $names = ($script:Data | ForEach-Object { [regex]::Escape($_) }) -join '|'
         foreach ($name in $script:Jobs.Keys) {
             foreach ($step in Get-Steps $script:Jobs[$name]) {
-                if ($step -cmatch 'prefetch_assets') {
-                    $step | Should -Match "license-key: \$\{\{ secrets\.($names) \}\}" -Because "the asset prefetch of $name downloads the data files"
+                if ($step -cmatch 'fetch-assets\.ps1 -Download\b') {
+                    $step | Should -Match "_51DEGREES_LICENSE_KEY: \$\{\{ secrets\.($names) \}\}" -Because "a step of $name downloads the data files"
                 }
                 if ($step -cmatch 'nightly-pull-request\.build-and-test\.ps1|nightly-publish\.test\.ps1') {
                     $step | Should -Match "_51DEGREES_LICENSE_KEY: \$\{\{ secrets\.($names) \}\}" -Because "a step of $name downloads the data files and runs the data file update example tests"
@@ -215,48 +250,174 @@ Describe 'The data file license in <_.Name>' -ForEach $Workflows {
     }
 }
 
+Describe 'The shared copy of the assets in <_.Name>' -ForEach $Workflows {
+
+    BeforeAll {
+        $script:Jobs = Get-Jobs $_.FullName
+        $script:Text = Get-Content -Raw -LiteralPath $_.FullName
+    }
+
+    # The action that restores the copy takes it as its encryption-key input,
+    # and the step that encrypts the copy sets it in its own env. No job takes
+    # it in its env, and no export step takes it.
+    It 'hands the encryption key only to the step that encrypts the copy and the action that restores it' {
+        foreach ($name in $script:Jobs.Keys) {
+            $inSteps = 0
+            foreach ($step in Get-Steps $script:Jobs[$name]) {
+                $count = 0
+                foreach ($key in $script:Cache) {
+                    $count += [regex]::Matches($step, "secrets\.$([regex]::Escape($key))\b").Count
+                }
+                if ($count -eq 0) { continue }
+                $inSteps += $count
+                if ($step -cmatch 'prefetch_assets') {
+                    $step | Should -Match 'encryption-key: \$\{\{ secrets\.CACHE_ENCRYPTION_KEY \}\}'
+                } else {
+                    Get-Code $step | Should -Match 'shared-assets\.ps1 -Save' -Because "only the step of $name that encrypts the copy takes the key"
+                    $step | Should -Match 'CACHE_ENCRYPTION_KEY: \$\{\{ secrets\.CACHE_ENCRYPTION_KEY \}\}'
+                }
+            }
+            $inJob = 0
+            foreach ($key in $script:Cache) {
+                $inJob += [regex]::Matches($script:Jobs[$name], "secrets\.$([regex]::Escape($key))\b").Count
+            }
+            $inSteps | Should -Be $inJob -Because "$name takes the key in no env of its own"
+        }
+    }
+
+    # Every repository uses the one copy, so nothing keeps assets in the
+    # Actions cache of its own repository.
+    It 'keeps no assets in the Actions cache' {
+        foreach ($name in $script:Jobs.Keys) {
+            foreach ($step in Get-Steps $script:Jobs[$name]) {
+                if ($step -cnotmatch 'uses: actions/cache') { continue }
+                $step | Should -Not -Match '(?m)^\s+path:.*asset' -Because "$name keeps assets in the Actions cache"
+            }
+        }
+    }
+
+    # Only that workflow passes -Download, so nothing else downloads in
+    # GitHub Actions.
+    It 'downloads the assets only in the Nightly Shared Assets workflow' {
+        if ($_.Name -ceq 'nightly-shared-assets.yml') {
+            $script:Text | Should -Match 'fetch-assets\.ps1 -Download\b'
+        } else {
+            $script:Text | Should -Not -Match 'fetch-assets\.ps1[^\r\n]*-Download\b'
+        }
+    }
+
+    # The copy comes from the branch of common-ci whose scripts the run uses,
+    # read with the automation token.
+    It 'restores the copy made by the branch of common-ci the run uses' {
+        foreach ($name in $script:Jobs.Keys) {
+            foreach ($step in Get-Steps $script:Jobs[$name]) {
+                if ($step -cnotmatch 'uses: \./\.github/actions/prefetch_assets') { continue }
+                $step | Should -Match "common-ci-branch: \$\{\{ inputs\.common-ci-ref \|\| 'main' \}\}"
+                $step | Should -Match 'github-token: \$\{\{ secrets\.CI_ACCESS_TOKEN \}\}'
+                $step | Should -Match 'if: .*inputs\.cache-assets'
+            }
+        }
+    }
+}
 Describe 'Secrets in the composite actions' {
 
-    # An action that runs a caller's script with the secrets exports them
-    # first, and passes none as a parameter.
-    It '<_.Directory.Name> exports the secrets before running the caller''s script' -ForEach $ScriptRunningActions {
+    # The actions restore the shared copy and never run a caller's script, so
+    # none takes the data file license as an input or sets it.
+    It '<_.Directory.Name> runs no caller''s script and takes no data file license' -ForEach $Actions {
         $text = Get-Content -Raw -LiteralPath $_.FullName
-        $text | Should -Match 'export-secrets\.ps1'
-        $text | Should -Not -Match 'Parameters'
+        $text | Should -Not -Match 'ci/fetch-assets\.ps1'
+        $text | Should -Not -Match 'license-key|_51DEGREES_LICENSE_KEY:'
     }
 
-    # The secrets context holds the publishing and signing values too, so the
-    # caller's script runs in a step of its own after the export step. It
-    # sees the names the export step wrote and nothing else.
-    It '<_.Directory.Name> runs the caller''s script in a step without the secrets context' -ForEach $ScriptRunningActions {
-        $steps = @(Get-Steps (Get-Content -Raw -LiteralPath $_.FullName) | Where-Object { $_ -cmatch '&\s*"[^"]*ci/fetch-assets\.ps1"' })
-        $steps.Count | Should -BeGreaterThan 0 -Because 'the action runs the caller''s ci/fetch-assets.ps1'
-        foreach ($step in $steps) {
-            $step | Should -Not -Match 'inputs\.secrets|toJSON\(secrets\)|_51DEGREES_SECRETS|export-secrets\.ps1' -Because 'the step that runs the caller''s script takes no secrets context'
-        }
-    }
-
-    # The step that runs the caller's fetch script sets the license from the
-    # action's input.
-    It '<_.Directory.Name> sets _51DEGREES_LICENSE_KEY from its license-key input for the caller''s script' -ForEach $ScriptRunningActions {
-        $steps = @(Get-Steps (Get-Content -Raw -LiteralPath $_.FullName) | Where-Object { $_ -cmatch '&\s*"[^"]*ci/fetch-assets\.ps1"' })
-        foreach ($step in $steps) {
-            $step | Should -Match '_51DEGREES_LICENSE_KEY: \$\{\{ inputs\.license-key \}\}' -Because 'the caller''s fetch script downloads the data files with it'
-        }
-    }
-
-    # The data file license reaches the step that runs the caller's script
-    # and no other step of the action.
-    It '<_.Directory.Name> hands its license-key input only to the step that runs the caller''s script' -ForEach $Actions {
+    # The cloud service is the one exception to the shared copy. Its builds
+    # give the data file license, and actions/fetch-assets downloads for them
+    # in one step, which runs only then, while every other step of the action
+    # runs only when it is not given. No other action downloads.
+    It '<_.Directory.Name> downloads only for a caller that gives the data file license' -ForEach $Actions {
+        $name = $_.Directory.Name
         $text = Get-Content -Raw -LiteralPath $_.FullName
         foreach ($step in Get-Steps $text) {
-            if ($step -cnotmatch 'inputs\.license-key') { continue }
-            $step | Should -Match '&\s*"[^"]*ci/fetch-assets\.ps1"' -Because 'only the step that runs the caller''s script takes the data file license'
+            $code = Get-Code $step
+            if ($code -match '_51DEGREES_LICENSE_KEY') {
+                $name | Should -Be 'fetch-assets'
+                $step | Should -Match 'id: source'
+            }
+            if ($code -match 'fetch-assets\.ps1') {
+                $name | Should -Be 'fetch-assets' -Because 'only fetch-assets downloads, for the cloud service'
+                $step | Should -Match "if: steps\.source\.outputs\.download == 'true'"
+                $step | Should -Match 'fetch-assets\.ps1" -Download -Assets \$names'
+            } elseif ($name -eq 'fetch-assets' -and $code -notmatch 'id: source') {
+                $step | Should -Match "if: steps\.source\.outputs\.download != 'true'" -Because 'a caller that downloads restores no shared copy'
+            }
+        }
+    }
+
+    It 'restores the shared copy in prefetch_assets and fetch-assets' -ForEach @{ Restoring = $RestoringActions } {
+        @($Restoring | ForEach-Object { $_.Directory.Name } | Sort-Object) |
+            Should -Be @('fetch-assets', 'prefetch_assets')
+    }
+
+    # The key reaches the step that decrypts the copy and no other step of
+    # the action.
+    It '<_.Directory.Name> hands its encryption-key input only to the step that decrypts the copy' -ForEach $Actions {
+        $text = Get-Content -Raw -LiteralPath $_.FullName
+        foreach ($step in Get-Steps $text) {
+            if ($step -cnotmatch 'inputs\.encryption-key') { continue }
+            $step | Should -Match 'shared-assets\.ps1" -Restore' -Because 'only the step that decrypts the copy takes the key'
+            $step | Should -Match 'CACHE_ENCRYPTION_KEY: \$\{\{ inputs\.encryption-key \}\}'
         }
     }
 
     It '<_.Directory.Name> takes no publishing or signing name' -ForEach $Actions {
         (Get-Content -Raw -LiteralPath $_.FullName) | Should -Not -Match ' -(Publish|Sign)\b'
+    }
+}
+Describe 'How these checks read the steps' {
+
+    # A job level env written after the steps belongs to no step, so the
+    # checks above count it as the job's own.
+    It 'ends the steps at a job key that follows them' {
+        $job = @(
+            '    runs-on: ubuntu-latest'
+            '    steps:'
+            '      - name: First'
+            '        run: ./first.ps1'
+            ''
+            '      # A comment between the steps.'
+            '      - name: Last'
+            '        uses: ./.github/actions/example'
+            '    env:'
+            '      _51DEGREES_EXAMPLE: ${{ secrets.EXAMPLE }}'
+        ) -join "`n"
+        $steps = @(Get-Steps $job)
+        $steps.Count | Should -Be 2
+        $steps[0] | Should -Match 'first\.ps1'
+        $steps[1] | Should -Match 'actions/example'
+        $steps | Should -Not -Match '_51DEGREES_EXAMPLE'
+    }
+
+    It 'reads the steps of an action at whatever indentation they have' {
+        $action = @(
+            'runs:'
+            '  using: "composite"'
+            '  steps:'
+            '    - name: First'
+            '      shell: pwsh'
+            '      run: ./first.ps1'
+            '    - uses: ./example'
+            '      with:'
+            '        list:'
+            '          - one'
+        ) -join "`n"
+        $steps = @(Get-Steps $action)
+        $steps.Count | Should -Be 2
+        $steps[1] | Should -Match '- one'
+    }
+
+    It 'leaves the comments out of what a step runs' {
+        $code = Get-Code "      - name: Build`n        # ./nightly-publish.test.ps1`n        run: ./build.ps1`n"
+        $code | Should -Not -Match 'nightly-publish\.test\.ps1'
+        $code | Should -Match 'build\.ps1'
     }
 }
 

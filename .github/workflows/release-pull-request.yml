@@ -32,6 +32,7 @@ on:
         type: string
         default: 51Degrees
       cache-assets:
+        description: 'Restore the shared copy of the assets, which common-ci''s Nightly Shared Assets workflow downloads once a day, in each build job'
         type: boolean
         default: false
       common-ci-ref:

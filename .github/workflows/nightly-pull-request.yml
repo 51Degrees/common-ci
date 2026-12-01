@@ -22,6 +22,7 @@ on:
         type: string
         default: false
       cache-assets:
+        description: 'Restore the shared copy of the assets, which common-ci''s Nightly Shared Assets workflow downloads once a day, in each build job'
         default: false
         type: boolean
       common-ci-ref:
@@ -71,7 +72,6 @@ jobs:
     outputs:
       options: ${{ steps.configure.outputs.options }}
       build: ${{ steps.configure.outputs.build }}
-      asset_cache_key: ${{ steps.prefetch-assets.outputs.cache-key }}
     steps:
       - name: Checkout Common
         uses: actions/checkout@v6
@@ -94,16 +94,6 @@ jobs:
           -GitHubUser ${{ inputs.user }} `
           -GitHubEmail ${{ inputs.email }} `
           -FullMatrix $FullMatrix
-
-      - name: Prefetch assets
-        id: prefetch-assets
-        if: inputs.cache-assets
-        uses: ./.github/actions/prefetch_assets
-        with:
-          repo: ${{ inputs.repo-name }}
-          secrets: ${{ toJSON(secrets) }}
-          vars: ${{ toJSON(vars) }}
-          license-key: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
 
   BuildAndTest:
     needs: Configure
@@ -130,13 +120,16 @@ jobs:
           language: ${{ matrix.options.Language }}
           version: ${{ matrix.options.LanguageVersion }}
 
-      - name: Restore Asset Cache
-        if: needs.configure.outputs.asset_cache_key
-        uses: actions/cache/restore@v5
+      # The assets come from the one copy common-ci's Nightly Shared Assets
+      # workflow downloads each day, made by the branch of common-ci this run
+      # uses. A build never downloads a copy of its own.
+      - name: Restore the shared assets
+        if: inputs.cache-assets
+        uses: ./.github/actions/prefetch_assets
         with:
-          key: ${{ needs.configure.outputs.asset_cache_key }}
-          path: assets
-          enableCrossOsArchive: true
+          encryption-key: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+          github-token: ${{ secrets.CI_ACCESS_TOKEN }}
+          common-ci-branch: ${{ inputs.common-ci-ref || 'main' }}
 
       # The CI secrets the repository's own build and test scripts read, as
       # its ci/ci-secrets.psd1 lists them on the branch the pull request goes
@@ -165,8 +158,8 @@ jobs:
           # Through env rather than inline, so the branch name is never
           # parsed as PowerShell.
           _51DEGREES_EXAMPLES_BRANCH: ${{ inputs.examples-branch }}
-          # The data file license, for the data file downloads and the data
-          # file update example tests that this step runs.
+          # The data file license, for the data file update example tests
+          # that this step runs.
           _51DEGREES_LICENSE_KEY: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
         run: |
           $DryRun = [bool]::Parse( "${{ inputs.dryrun }}" )

@@ -5,8 +5,8 @@
 # name starts with _51DEGREES_ and the secrets that only CI uses, which
 # ci-secrets.psd1 lists, and nothing else. A name listed under Publish is
 # exported only with -Publish, and one listed under Sign only with -Sign. A
-# name listed under Data is never exported. A
-# name that is both a secret and a variable is an error. The tests run it in
+# name listed under Data or Cache is never exported. A name that is both a
+# secret and a variable is an error. The tests run it in
 # this process, so each test clears the variables it set, and point GITHUB_ENV
 # at a file of their own.
 
@@ -126,6 +126,18 @@ Describe 'export-secrets.ps1' {
         }
     }
 
+    It 'never exports the asset cache key, even to a job that publishes and signs' {
+        $given = [ordered]@{} + $script:Given
+        $given['CACHE_ENCRYPTION_KEY'] = 'value-cache-key-5e2d'
+        try {
+            Invoke-Step -Json ($given | ConvertTo-Json -Compress) | Out-Null
+            Test-Path -Path 'Env:CACHE_ENCRYPTION_KEY' | Should -BeFalse
+            Get-Content -Raw -LiteralPath $script:GitHubEnv | Should -Not -Match 'CACHE_ENCRYPTION_KEY|value-cache-key-5e2d'
+        } finally {
+            Remove-Item -Path 'Env:CACHE_ENCRYPTION_KEY' -ErrorAction SilentlyContinue
+        }
+    }
+
     It 'exports the automation token to a job that neither publishes nor signs' {
         Invoke-Step -Json $script:Json -Publish $false -Sign $false | Out-Null
         (Get-Item -Path 'Env:CI_ACCESS_TOKEN').Value | Should -Be $script:Given['CI_ACCESS_TOKEN']
@@ -213,6 +225,30 @@ Describe 'export-secrets.ps1' {
         It 'exports both with both switches' {
             Invoke-Step -Json $script:Json -Publish $true -Sign $true | Out-Null
             Get-Left | Should -Be @($script:Exported | Sort-Object)
+        }
+
+        It 'never exports a name listed under Data, with -Publish:<Publish> -Sign:<Sign>' -ForEach @(
+            @{ Publish = $false; Sign = $false }
+            @{ Publish = $true; Sign = $false }
+            @{ Publish = $false; Sign = $true }
+            @{ Publish = $true; Sign = $true }
+        ) {
+            $script:Ci.Data | Should -Not -BeNullOrEmpty
+            $given = [ordered]@{}
+            foreach ($name in $script:Ci.Data) { $given[$name] = "value-data-$name" }
+            $json = $given | ConvertTo-Json -Compress
+            try {
+                # As secrets, and then as variables.
+                $output = (Invoke-Step -Json $json -Publish $Publish -Sign $Sign) +
+                    (Invoke-Step -Json '{}' -Vars $json -Publish $Publish -Sign $Sign)
+                foreach ($name in $script:Ci.Data) {
+                    Test-Path -Path "Env:$name" | Should -BeFalse -Because "$name is listed under Data"
+                    $output | Should -Not -Match ([regex]::Escape($name)) -Because "$name is not exported"
+                }
+                (Get-Content -LiteralPath $script:GitHubEnv) | Should -BeNullOrEmpty
+            } finally {
+                foreach ($name in $script:Ci.Data) { Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue }
+            }
         }
 
         # The name is joined at run time, so that no file holds a publishing
@@ -498,8 +534,12 @@ Describe 'ci-secrets.psd1' {
         @($script:Lists.Data) | Should -Be @('LICENSE_KEY_V4TAC_IPIV4ENTERPRISE')
     }
 
-    It 'has no class other than Every, Publish, Sign and Data' {
-        @($script:Lists.Keys | Sort-Object) | Should -Be @('Data', 'Every', 'Publish', 'Sign')
+    It 'holds exactly the asset cache key under Cache' {
+        @($script:Lists.Cache) | Should -Be @('CACHE_ENCRYPTION_KEY')
+    }
+
+    It 'has no class other than Every, Publish, Sign, Data and Cache' {
+        @($script:Lists.Keys | Sort-Object) | Should -Be @('Cache', 'Data', 'Every', 'Publish', 'Sign')
     }
 }
 

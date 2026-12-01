@@ -1,8 +1,19 @@
 param (
     [Parameter(Mandatory)][string[]]$Assets,
-    [switch]$FullCsv
+    [switch]$FullCsv,
+    # Downloads an asset that is not in ./assets even in GitHub Actions. Only
+    # the Nightly Shared Assets workflow passes it, and actions/fetch-assets
+    # for the cloud service, the one exception to the shared copy.
+    [switch]$Download
 )
 $ErrorActionPreference = "Stop"
+
+# In GitHub Actions the assets come from the one copy the Nightly Shared
+# Assets workflow downloads each day, which the prefetch_assets action and
+# actions/fetch-assets restore into ./assets. A run never downloads a copy of
+# its own, so an asset missing from ./assets fails. Elsewhere, as on a
+# developer's machine, a missing asset is downloaded.
+$mayDownload = $Download -or $env:GITHUB_ACTIONS -ne 'true'
 
 # The licensed files come from the Distributor with the license key in
 # _51DEGREES_LICENSE_KEY, which the step that downloads sets from the source
@@ -19,16 +30,10 @@ $PSNativeCommandUseErrorActionPreference = $true
 $cache = New-Item -ItemType Directory -Path assets -Force
 
 # The free data files and test evidence come from the data repository,
-# https://github.com/51Degrees/data, keyed here by asset name. A file stored
-# there as a .link is downloaded by that repository's own script, which follows
-# the link, so the download rules live in one place.
-$dataFiles = @{
-    '51Degrees-LiteV4.1.hash' = 'device-detection/51Degrees-LiteV4.1.hash'
-    '20000 Evidence Records.yml' = 'device-detection/20000 Evidence Records.yml'
-    '51Degrees-LiteIpiV41.ipi' = 'ip-intelligence/51Degrees-LiteV41.ipi'
-    '51Degrees-IPIV4AsnIpiV41.ipi' = 'ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi'
-    'ip-intelligence-evidence.yml' = 'ip-intelligence/evidence.yml'
-}
+# https://github.com/51Degrees/data, keyed in free-assets.psd1 by asset name.
+# A file stored there as a .link is downloaded by that repository's own
+# script, which follows the link, so the download rules live in one place.
+$dataFiles = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'free-assets.psd1')
 $dataRepository = $null
 # Downloads are tried again after a reset connection.
 $DataAttempts = 3
@@ -39,10 +44,8 @@ function Get-FromData {
         [Parameter(Mandatory)][string]$Asset,
         [Parameter(Mandatory)][string]$Path
     )
-    # One shallow clone serves every asset in this run.
     if (-not $script:dataRepository) {
-        $script:dataRepository = Join-Path ([IO.Path]::GetTempPath()) "data-$PID"
-        git clone --quiet --depth 1 https://github.com/51Degrees/data.git $script:dataRepository
+        $script:dataRepository = & $PSScriptRoot/data-repository.ps1
     }
     $file = Join-Path $script:dataRepository $Path
     if (Test-Path -LiteralPath "$file.link") {
@@ -63,8 +66,11 @@ function Get-FromData {
 
 foreach ($asset in $Assets) {
     if (Test-Path $cache/$asset) {
-        Write-Host "Asset '$asset' already present in cache, skipping download"
+        Write-Host "Asset '$asset' is already in ./assets"
         continue
+    }
+    if (-not $mayDownload) {
+        throw "'$asset' is not in ./assets. In GitHub Actions the assets come only from the shared copy that common-ci's Nightly Shared Assets workflow (.github/workflows/nightly-shared-assets.yml) downloads once a day, and a run never downloads its own. Restore that copy first with the prefetch_assets action or actions/fetch-assets, and add an asset the copy lacks to steps/shared-assets.psd1."
     }
     if (-not (Test-Licensed $asset)) {
         throw "'$asset' needs the data license key, and _51DEGREES_LICENSE_KEY is not set. The step that downloads sets it from the source secret that carries the products, which for the data files is LICENSE_KEY_V4TAC_IPIV4ENTERPRISE."
@@ -85,14 +91,23 @@ foreach ($asset in $Assets) {
                 Move-Item -Path $_ -Destination $cache
             }
             "51Degrees.csv" {
-                & $PSScriptRoot/download-data-file.ps1 -DataType 'CSV' -Product 'V4TAC' -FullFilePath "$_.zip"
-                Expand-Archive -DestinationPath . "$_.zip"
-                if ($FullCsv) {
-                    Move-Item -Path '51Degrees-Tac-All.csv' -Destination $cache/$_
-                } else {
-                    Get-Content -TotalCount 1 '51Degrees-Tac-All.csv' > $cache/$_ # Most repos only need the header
+                # The archive holds an export for each component beside the
+                # one for all of them, so it is expanded in a folder of its
+                # own and only the asset is kept.
+                $archive = New-Item -ItemType Directory `
+                    -Path (Join-Path ([IO.Path]::GetTempPath()) "csv-$(New-Guid)")
+                try {
+                    & $PSScriptRoot/download-data-file.ps1 -DataType 'CSV' -Product 'V4TAC' -FullFilePath "$archive/$asset.zip"
+                    Expand-Archive -DestinationPath $archive "$archive/$asset.zip"
+                    $all = Join-Path $archive '51Degrees-Tac-All.csv'
+                    if ($FullCsv) {
+                        Move-Item -LiteralPath $all -Destination $cache/$asset
+                    } else {
+                        Get-Content -TotalCount 1 -LiteralPath $all > $cache/$asset # Most repos only need the header
+                    }
+                } finally {
+                    Remove-Item -Recurse -Force -LiteralPath $archive
                 }
-                Remove-Item -Force "$_.zip", '51Degrees-Tac-All.csv'
             }
             "51Degrees-Tac.zip" {  # same as the CSV above, without extracting
                 & $PSScriptRoot/download-data-file.ps1 -DataType 'CSV' -Product 'V4TAC' -FullFilePath "$cache/$_"
@@ -109,6 +124,7 @@ foreach ($asset in $Assets) {
     }
 }
 
-if ($dataRepository) {
+# In GitHub Actions the clone stays for the rest of the job.
+if ($dataRepository -and -not $env:RUNNER_TEMP) {
     Remove-Item -Recurse -Force -LiteralPath $dataRepository
 }

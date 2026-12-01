@@ -30,7 +30,7 @@ This should output any files required for the package to the `package-files` dir
 
 **Script: `fetch-assets.ps1`**
 
-Fetches any assets needed for building or testing. This should reuse common asset steps. It takes no parameters. It reads the data license key from `_51DEGREES_LICENSE_KEY` in the environment, which the shared workflows set from `LICENSE_KEY_V4TAC_IPIV4ENTERPRISE` in the steps that download the data files.
+Puts the assets needed for building or testing where the repository's tests look for them, by calling common-ci's `steps/fetch-assets.ps1` with their names. It takes no parameters. In GitHub Actions the assets come from the one shared copy that the Nightly Shared Assets workflow downloads each day, which the workflows restore into `./assets` before this runs, and nothing is downloaded, so an asset this script needs must be in [steps/shared-assets.psd1](steps/shared-assets.psd1). Outside GitHub Actions the step downloads what is missing, reading the data license key from `_51DEGREES_LICENSE_KEY`.
 
 ## Get Next Package Version
 

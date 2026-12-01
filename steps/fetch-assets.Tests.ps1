@@ -19,7 +19,9 @@ $test = $global:FetchAssetsTest
 $test.Calls++
 if ($test.Calls -le $test.Failures) { exit 1 }
 foreach ($file in $Name) {
-    Set-Content -Path (Join-Path $PSScriptRoot "device-detection/$file") -Value 'downloaded'
+    # A file that is already there is kept, as the real script keeps it.
+    $path = Join-Path $PSScriptRoot "device-detection/$file"
+    if (-not (Test-Path -LiteralPath $path)) { Set-Content -Path $path -Value 'downloaded' }
 }
 '@
 
@@ -27,27 +29,36 @@ foreach ($file in $Name) {
     # own script scope.
     $global:FetchAssetsTest = @{ Repository = $repository }
 
-    # Refuses a folder that is already there, as git does.
+    # Refuses a folder that is already there, as git does, and counts clones.
     function git {
         if ($args[0] -ne 'clone') { throw "Unexpected call: git $args" }
         if (Test-Path -LiteralPath $args[-1]) { throw "git clone: $($args[-1]) already exists" }
         Copy-Item -Recurse -Path $global:FetchAssetsTest.Repository -Destination $args[-1]
+        New-Item -ItemType Directory -Path (Join-Path $args[-1] '.git') | Out-Null
+        $global:FetchAssetsTest.Clones++
     }
 
     function Start-Sleep {}
 
-    # Runs the step in a new folder, which the test reads afterwards even when
-    # the step throws.
-    function Invoke-Step ([string]$Asset, [int]$Failures) {
+    # Runs the step in a new folder, as a new GitHub Actions job whose
+    # temporary folder is inside it, unless -SameJob runs it again in the last
+    # one. The test reads the folder afterwards even when the step throws.
+    function Invoke-Step ([string]$Asset, [int]$Failures, [switch]$SameJob) {
         $test = $global:FetchAssetsTest
         $test.Calls = 0
         $test.Failures = $Failures
-        $test.Work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-work-$(New-Guid)"
-        New-Item -ItemType Directory -Path $test.Work | Out-Null
+        if (-not $SameJob) {
+            $test.Clones = 0
+            $test.Work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-work-$(New-Guid)"
+            New-Item -ItemType Directory -Path "$($test.Work)/runner-temp" | Out-Null
+        }
         Push-Location $test.Work
+        $runnerTemp = $env:RUNNER_TEMP
+        $env:RUNNER_TEMP = "$($test.Work)/runner-temp"
         try {
-            & $script:Step -Assets $Asset
+            & $script:Step -Assets $Asset -Download
         } finally {
+            $env:RUNNER_TEMP = $runnerTemp
             Pop-Location
         }
     }
@@ -89,6 +100,40 @@ Describe 'fetch-assets.ps1 with the data repository' {
         "$($global:FetchAssetsTest.Work)/assets/51Degrees-LiteV4.1.hash" | Should -Not -Exist
     }
 
+    It 'clones the data repository once in a job' {
+        Invoke-Step -Asset '51Degrees-LiteV4.1.hash' -Failures 0
+        Invoke-Step -Asset 'ip-intelligence-evidence.yml' -Failures 0 -SameJob
+        $global:FetchAssetsTest.Clones | Should -Be 1
+        "$($global:FetchAssetsTest.Work)/assets/ip-intelligence-evidence.yml" | Should -Exist
+    }
+
+    It 'keeps a file restored into the job''s clone' {
+        Invoke-Step -Asset 'ip-intelligence-evidence.yml' -Failures 0
+        $work = $global:FetchAssetsTest.Work
+        Set-Content -Path "$work/runner-temp/51degrees-data/device-detection/51Degrees-LiteV4.1.hash" -Value 'restored'
+        Invoke-Step -Asset '51Degrees-LiteV4.1.hash' -Failures 0 -SameJob
+        Get-Content "$work/assets/51Degrees-LiteV4.1.hash" | Should -Be 'restored'
+    }
+
+    It 'removes its clone outside GitHub Actions' {
+        $runnerTemp = $env:RUNNER_TEMP
+        $env:RUNNER_TEMP = $null
+        $work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-work-$(New-Guid)"
+        $global:FetchAssetsTest.Work = $work
+        $global:FetchAssetsTest.Calls = 0
+        $global:FetchAssetsTest.Failures = 0
+        New-Item -ItemType Directory -Path $work | Out-Null
+        Push-Location $work
+        try {
+            & $script:Step -Assets 'ip-intelligence-evidence.yml' -Download
+        } finally {
+            Pop-Location
+            $env:RUNNER_TEMP = $runnerTemp
+        }
+        "$work/assets/ip-intelligence-evidence.yml" | Should -Exist
+        Join-Path ([IO.Path]::GetTempPath()) "data-$PID" | Should -Not -Exist
+    }
+
     It 'copies a file the repository holds without downloading' {
         Invoke-Step -Asset 'ip-intelligence-evidence.yml' -Failures 0
         Get-Content "$($global:FetchAssetsTest.Work)/assets/ip-intelligence-evidence.yml" |
@@ -107,6 +152,7 @@ Describe 'fetch-assets.ps1 and the license key' {
         $script:Folder = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-key-$(New-Guid)"
         New-Item -ItemType Directory -Path $script:Folder | Out-Null
         Copy-Item -LiteralPath $script:Step -Destination $script:Folder
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'free-assets.psd1') -Destination $script:Folder
         Set-Content -Path (Join-Path $script:Folder 'fetch-hash-assets.ps1') -Value @'
 param([string]$RepoName, [string]$DataType = 'HashV41', [string]$Product = 'V4TAC',
     [string]$ArchiveName = 'TAC-HashV41.hash.gz')
@@ -126,7 +172,7 @@ Set-Content -Path $FullFilePath -Value 'downloaded'
             New-Item -ItemType Directory -Path $script:Work | Out-Null
             Push-Location $script:Work
             try {
-                return (& $script:KeyStep -Assets $Asset 6>&1 | Out-String)
+                return (& $script:KeyStep -Assets $Asset -Download 6>&1 | Out-String)
             } finally {
                 Pop-Location
             }
@@ -201,16 +247,125 @@ Set-Content -Path $FullFilePath -Value 'downloaded'
     }
 }
 
-Describe 'actions/fetch-assets' {
+Describe 'fetch-assets.ps1 and the CSV archive' {
+    # The stand-in download writes an archive that holds the export for all
+    # components beside the export for one component, as the Distributor's
+    # archive does.
     BeforeAll {
-        $script:Action = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' 'actions' 'fetch-assets' 'action.yml')
+        $script:CsvFolder = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-csv-$(New-Guid)"
+        New-Item -ItemType Directory -Path $script:CsvFolder | Out-Null
+        Copy-Item -LiteralPath $script:Step -Destination $script:CsvFolder
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'free-assets.psd1') -Destination $script:CsvFolder
+        Set-Content -Path (Join-Path $script:CsvFolder 'download-data-file.ps1') -Value @'
+param([string]$FullFilePath, [string]$DataType, [string]$Product)
+$content = Join-Path ([IO.Path]::GetTempPath()) "csv-content-$(New-Guid)"
+New-Item -ItemType Directory -Path $content | Out-Null
+Set-Content -Path "$content/51Degrees-Tac-All.csv" -Value 'ProfileId,HardwareVendor', '1,Vendor'
+Set-Content -Path "$content/51Degrees-Tac-HardwarePlatform.csv" -Value 'ProfileId,HardwareVendor', '1,Vendor'
+Compress-Archive -Path "$content/*" -DestinationPath $FullFilePath
+Remove-Item -Recurse -Force -LiteralPath $content
+'@
+        $script:CsvStep = Join-Path $script:CsvFolder 'fetch-assets.ps1'
     }
 
-    It 'takes no key or address as an input' {
-        $script:Action | Should -Not -Match '-(key|url):' -Because 'the license comes from the job environment as _51DEGREES_LICENSE_KEY'
+    BeforeEach {
+        $script:SavedKey = $env:_51DEGREES_LICENSE_KEY
+        $env:_51DEGREES_LICENSE_KEY = 'license'
+        $script:Work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-csv-work-$(New-Guid)"
+        New-Item -ItemType Directory -Path $script:Work | Out-Null
     }
 
-    It 'passes the step only the assets' {
-        $script:Action | Should -Match 'fetch-assets\.ps1" -Assets \(\$env:_51DEGREES_ASSETS\.Trim\(\) -split "`n"\)\r?\n'
+    AfterEach {
+        $env:_51DEGREES_LICENSE_KEY = $script:SavedKey
+        Remove-Item -Recurse -Force $script:Work -ErrorAction SilentlyContinue
+    }
+
+    AfterAll {
+        Remove-Item -Recurse -Force $script:CsvFolder -ErrorAction SilentlyContinue
+    }
+
+    It 'keeps the header of the export for all components, and leaves no other file in the working folder<_>' -ForEach @('', ' with -FullCsv') {
+        $full = $_ -ne ''
+        Push-Location $script:Work
+        try {
+            & $script:CsvStep -Assets '51Degrees.csv' -FullCsv:$full -Download 6>&1 | Out-Null
+        } finally {
+            Pop-Location
+        }
+        @(Get-ChildItem -LiteralPath $script:Work -Recurse -Force |
+            ForEach-Object { [IO.Path]::GetRelativePath($script:Work, $_.FullName) -replace '\\', '/' }) |
+            Sort-Object | Should -Be @('assets', 'assets/51Degrees.csv')
+        $expected = $full ? @('ProfileId,HardwareVendor', '1,Vendor') : @('ProfileId,HardwareVendor')
+        Get-Content -LiteralPath "$script:Work/assets/51Degrees.csv" | Should -Be $expected
+    }
+}
+
+# In GitHub Actions the assets come from the shared copy alone. Only the
+# Nightly Shared Assets workflow passes -Download.
+Describe 'fetch-assets.ps1 in GitHub Actions' {
+
+    BeforeEach {
+        $script:SavedActions = $env:GITHUB_ACTIONS
+        $global:FetchAssetsTest.Clones = 0
+        $script:Work = Join-Path ([IO.Path]::GetTempPath()) "fetch-assets-actions-$(New-Guid)"
+        New-Item -ItemType Directory -Path "$script:Work/assets" | Out-Null
+    }
+
+    AfterEach {
+        $env:GITHUB_ACTIONS = $script:SavedActions
+        Remove-Item -Recurse -Force $script:Work -ErrorAction SilentlyContinue
+    }
+
+    It 'fails for an asset missing from ./assets, naming the workflow, and downloads nothing' {
+        $env:GITHUB_ACTIONS = 'true'
+        Push-Location $script:Work
+        try {
+            { & $script:Step -Assets '51Degrees-LiteV4.1.hash' } |
+                Should -Throw "*'51Degrees-LiteV4.1.hash' is not in ./assets*Nightly Shared Assets*"
+        } finally {
+            Pop-Location
+        }
+        $global:FetchAssetsTest.Clones | Should -Be 0
+        "$script:Work/assets/51Degrees-LiteV4.1.hash" | Should -Not -Exist
+    }
+
+    It 'fails for a licensed asset before it looks for the license' {
+        $env:GITHUB_ACTIONS = 'true'
+        Push-Location $script:Work
+        try {
+            { & $script:Step -Assets 'TAC-HashV41.hash' } | Should -Throw "*is not in ./assets*"
+        } finally {
+            Pop-Location
+        }
+    }
+
+    It 'uses an asset the shared copy restored' {
+        $env:GITHUB_ACTIONS = 'true'
+        Set-Content -LiteralPath "$script:Work/assets/51Degrees-LiteV4.1.hash" -Value 'restored'
+        Push-Location $script:Work
+        try {
+            & $script:Step -Assets '51Degrees-LiteV4.1.hash' 6>$null
+        } finally {
+            Pop-Location
+        }
+        Get-Content "$script:Work/assets/51Degrees-LiteV4.1.hash" | Should -Be 'restored'
+        $global:FetchAssetsTest.Clones | Should -Be 0
+    }
+
+    It 'downloads outside GitHub Actions without -Download' {
+        $env:GITHUB_ACTIONS = $null
+        $runnerTemp = $env:RUNNER_TEMP
+        $env:RUNNER_TEMP = $null
+        $global:FetchAssetsTest.Calls = 0
+        $global:FetchAssetsTest.Failures = 0
+        Push-Location $script:Work
+        try {
+            & $script:Step -Assets 'ip-intelligence-evidence.yml' 6>$null
+        } finally {
+            Pop-Location
+            $env:RUNNER_TEMP = $runnerTemp
+        }
+        "$script:Work/assets/ip-intelligence-evidence.yml" | Should -Exist
+        $global:FetchAssetsTest.Clones | Should -Be 1
     }
 }

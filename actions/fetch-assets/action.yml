@@ -1,51 +1,96 @@
 name: Fetch Assets
+description: >-
+  Restores the named assets into ./assets from the one copy of the data files
+  and test evidence that common-ci's Nightly Shared Assets workflow downloads
+  each day, decrypting the licensed files and checking every file against its
+  SHA-256. It does not download them and saves nothing, so an asset the copy
+  lacks, or a run without a copy less than a day old, fails the step. The one
+  exception is the cloud service, whose builds give the data file license in
+  _51DEGREES_LICENSE_KEY and download the assets themselves every time.
 inputs:
   assets:
+    description: >-
+      The assets to restore, one per line, by the names in common-ci's
+      steps/shared-assets.psd1.
     required: true
-  cache:
+  encryption-key:
+    description: >-
+      The key the licensed files are encrypted with, from the
+      CACHE_ENCRYPTION_KEY secret. Needed only when a licensed file is named.
     required: false
-  lazy: # don't actually fetch if the files are cached
+    default: ''
+  github-token:
+    description: A token that reads common-ci's workflow runs and artifacts.
     required: false
+    default: ${{ github.token }}
+  common-ci-branch:
+    description: The branch of common-ci whose Nightly Shared Assets runs make the copy.
+    required: false
+    default: main
+outputs:
+  run-id:
+    description: >-
+      The run of the Nightly Shared Assets workflow the copy came from. Empty
+      when the assets were downloaded.
+    value: ${{ steps.find.outputs.run-id }}
 runs:
   using: "composite"
   steps:
-    - name: Hash inputs
-      id: hash-inputs
-      if: ${{ inputs.cache == 'true' }}
+    # The cloud service is the one exception to the shared copy. Its builds
+    # download their own data files in CI and when they publish, so that the
+    # service works with the latest files as soon as they are out each day,
+    # and they give the data file license in _51DEGREES_LICENSE_KEY to say so.
+    # Every other caller restores the shared copy and gives no license.
+    - name: Choose where the assets come from
+      id: source
+      shell: pwsh
+      run: |
+        $download = -not [string]::IsNullOrWhiteSpace($env:_51DEGREES_LICENSE_KEY)
+        "download=$("$download".ToLower())" >> $env:GITHUB_OUTPUT
+
+    - name: Find the shared assets
+      id: find
+      if: steps.source.outputs.download != 'true'
       shell: pwsh
       env:
-        _51DEGREES_INPUTS: ${{ toJSON(inputs) }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        _51DEGREES_BRANCH: ${{ inputs.common-ci-branch }}
       run: |
-        $sha1 = [Security.Cryptography.SHA1Managed]::new()
-        $key = ($env:_51DEGREES_INPUTS | ConvertFrom-Json -AsHashtable).GetEnumerator().Where({$_.Key -ne 'lazy' -and $_.Value}).ForEach({$_.Value}) | Sort-Object | Join-String -Separator `n
-        $hash = [Convert]::ToHexString($sha1.ComputeHash([Text.Encoding]::Utf8.GetBytes($key)))
-        "key=$(Get-Date -Format FileDate)-$hash" >> $env:GITHUB_OUTPUT
+        $ErrorActionPreference = 'Stop'
+        $id = & "${{ github.action_path }}/../../steps/find-shared-assets.ps1" -Branch $env:_51DEGREES_BRANCH
+        "run-id=$id" >> $env:GITHUB_OUTPUT
 
-    - name: Restore cache
-      id: cache-restore
-      if: ${{ inputs.cache == 'true' }}
-      uses: actions/cache/restore@v5
+    - name: Download the shared assets
+      if: steps.source.outputs.download != 'true'
+      uses: actions/download-artifact@v8
       with:
-        key: ${{ steps.hash-inputs.outputs.key }}
-        path: assets
-        enableCrossOsArchive: true
-        lookup-only: ${{ inputs.lazy == 'true' }}
+        name: shared-assets
+        path: shared-assets
+        repository: 51Degrees/common-ci
+        run-id: ${{ steps.find.outputs.run-id }}
+        github-token: ${{ inputs.github-token }}
 
-    # The licensed files come from the Distributor with _51DEGREES_LICENSE_KEY,
-    # which the calling step sets from the source secret that carries the
-    # products it downloads, LICENSE_KEY_V4TAC_IPIV4ENTERPRISE for the data files.
-    - name: Fetch assets
-      if: ${{ !inputs.lazy || steps.cache-restore.outputs.cache-hit != 'true' }}
+    # Only the named assets come out, the free ones as they are and the
+    # licensed ones decrypted, each checked against the SHA-256 it was
+    # published with. One the copy lacks fails the step.
+    - name: Restore the assets
+      if: steps.source.outputs.download != 'true'
+      shell: pwsh
+      env:
+        CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
+        _51DEGREES_ASSETS: ${{ inputs.assets }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        & "${{ github.action_path }}/../../steps/shared-assets.ps1" -Restore -Names $names
+
+    # The cloud service's own download, every time, with no copy kept.
+    - name: Download the assets
+      if: steps.source.outputs.download == 'true'
       shell: pwsh
       env:
         _51DEGREES_ASSETS: ${{ inputs.assets }}
       run: |
-        & "${{ github.action_path }}/../../steps/fetch-assets.ps1" -Assets ($env:_51DEGREES_ASSETS.Trim() -split "`n")
-
-    - name: Save cache
-      if: ${{ inputs.cache == 'true' && steps.cache-restore.outputs.cache-hit != 'true' }}
-      uses: actions/cache/save@v5
-      with:
-        key: ${{ steps.hash-inputs.outputs.key }}
-        path: assets
-        enableCrossOsArchive: true
+        $ErrorActionPreference = 'Stop'
+        $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        & "${{ github.action_path }}/../../steps/fetch-assets.ps1" -Download -Assets $names

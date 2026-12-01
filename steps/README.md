@@ -64,7 +64,17 @@ Configures the default Git behavior in the following ways:
 ## Download Data File
 **Script: `download-data-file.ps1`**
 
-Downloads a data file of the given type and product from the 51Degrees Distributor service, with the data license key read from `_51DEGREES_LICENSE_KEY`, which the step that downloads sets from `LICENSE_KEY_V4TAC_IPIV4ENTERPRISE`. Fails naming that variable when it is not set.
+Downloads a data file of the given type and product from the 51Degrees Distributor service, with the data license key read from `_51DEGREES_LICENSE_KEY`, which the step that downloads sets from the source secret that carries the products, `LICENSE_KEY_V4TAC_IPIV4ENTERPRISE` in the shared workflows. Fails naming that variable when it is not set.
+
+## Fetch Assets
+**Script: `fetch-assets.ps1`**
+
+Puts the named assets into `./assets`. In GitHub Actions it uses the assets the shared copy restored there and downloads nothing, failing for an asset that is missing, unless it is given `-Download`, which only the Nightly Shared Assets workflow passes, and `actions/fetch-assets` for the cloud service, the one exception to the shared copy. Elsewhere it downloads what is missing, the free files from the data repository and the licensed files from the Distributor with `_51DEGREES_LICENSE_KEY`.
+
+## Shared Assets
+**Scripts: `shared-assets.ps1`, `find-shared-assets.ps1`**
+
+`shared-assets.ps1 -Save` moves `./assets` into the `shared-assets` folder that the Nightly Shared Assets workflow publishes, compressing and then encrypting every file that `free-assets.psd1` does not name with `CACHE_ENCRYPTION_KEY` and recording the SHA-256 of each file as it is used. `-Restore` takes a downloaded copy back into `./assets`, decrypting, decompressing and checking each file, and fails naming any file that does not restore. `find-shared-assets.ps1` gives the run whose artifact holds the newest copy less than a day old, and fails naming the workflow to run when there is none. `shared-assets.psd1` lists the assets in the copy.
 
 ## Fetch Hash Assets
 **Script: `fetch-hash-assets.ps1`**
