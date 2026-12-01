@@ -1,3 +1,16 @@
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
 	<interactiveMode>false</interactiveMode>
+	<servers>
+		<!-- central-publishing-maven-plugin reads this server, named by
+		     publishingServerId in the poms, and refuses an empty username or
+		     password, even with skipPublishing set. build-package.ps1 only
+		     bundles, so these placeholders are never sent and are not a
+		     credential. publish-package-maven.ps1 uploads the bundle with the
+		     MAVEN_SETTINGS token. -->
+		<server>
+			<id>central</id>
+			<username>bundle-only</username>
+			<password>bundle-only</password>
+		</server>
+	</servers>
 </settings>
