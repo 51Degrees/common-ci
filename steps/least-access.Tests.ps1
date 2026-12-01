@@ -330,9 +330,10 @@ Describe 'Secrets in the composite actions' {
     }
 
     # The cloud service is the one exception to the shared copy. Its builds
-    # give the data file license, and actions/fetch-assets downloads for them
-    # in one step, which runs only then, while every other step of the action
-    # runs only when it is not given. No other action downloads.
+    # give the data file license, and actions/fetch-assets downloads for them,
+    # and keeps its cache for them, in steps that run only then, while the
+    # steps that restore the shared copy run only when it is not given. No
+    # other action downloads or uses the Actions cache.
     It '<_.Directory.Name> downloads only for a caller that gives the data file license' -ForEach $Actions {
         $name = $_.Directory.Name
         $text = Get-Content -Raw -LiteralPath $_.FullName
@@ -342,11 +343,15 @@ Describe 'Secrets in the composite actions' {
                 $name | Should -Be 'fetch-assets'
                 $step | Should -Match 'id: source'
             }
+            $forCloud = $step -match "if: steps\.source\.outputs\.download == 'true'"
+            if ($code -match 'fetch-assets\.ps1|actions/cache') {
+                $name | Should -Be 'fetch-assets' -Because 'only fetch-assets downloads or uses the Actions cache, for the cloud service'
+                $forCloud | Should -BeTrue -Because 'only a caller that gives the license downloads or uses the Actions cache'
+            }
             if ($code -match 'fetch-assets\.ps1') {
-                $name | Should -Be 'fetch-assets' -Because 'only fetch-assets downloads, for the cloud service'
-                $step | Should -Match "if: steps\.source\.outputs\.download == 'true'"
                 $step | Should -Match 'fetch-assets\.ps1" -Download -Assets \$names'
-            } elseif ($name -eq 'fetch-assets' -and $code -notmatch 'id: source') {
+            }
+            if ($name -eq 'fetch-assets' -and $code -notmatch 'id: source' -and -not $forCloud) {
                 $step | Should -Match "if: steps\.source\.outputs\.download != 'true'" -Because 'a caller that downloads restores no shared copy'
             }
         }
@@ -355,6 +360,15 @@ Describe 'Secrets in the composite actions' {
     It 'restores the shared copy in prefetch_assets and fetch-assets' -ForEach @{ Restoring = $RestoringActions } {
         @($Restoring | ForEach-Object { $_.Directory.Name } | Sort-Object) |
             Should -Be @('fetch-assets', 'prefetch_assets')
+    }
+
+    # actions/fetch-assets reads the key from the calling step's
+    # environment, as a shared step reads its keys, so it neither takes it
+    # as an input nor sets it.
+    It 'reads the key for actions/fetch-assets from the calling step' -ForEach @{ Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path } {
+        $text = Get-Content -Raw -LiteralPath (Join-Path $Root 'actions/fetch-assets/action.yml')
+        $text | Should -Not -Match 'encryption-key|CACHE_ENCRYPTION_KEY:'
+        $text | Should -Match 'shared-assets\.ps1" -Restore -Names \$names'
     }
 
     # The key reaches the step that decrypts the copy and no other step of

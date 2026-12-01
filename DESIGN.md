@@ -231,10 +231,16 @@ their `ci/fetch-assets.ps1` script asks for. The assets are downloaded from the 
 request and run uses that copy. No other workflow, job or step downloads them, and nothing keeps a copy in a
 repository's own Actions cache.
 
-The one exception is the cloud service. Its builds download their own data files in CI and when they publish, every
-time, so that the service works with the latest files as soon as they are out each day. They call
-[actions/fetch-assets](actions/fetch-assets/action.yml) with the data file license in `_51DEGREES_LICENSE_KEY`, and the
-action then downloads the assets it names with `steps/fetch-assets.ps1 -Download` and keeps no copy. Every other
+The one exception is the cloud service. Its builds download their own data files in CI and when they publish, so that
+the service works with the latest files as soon as they are out each day. They call
+[actions/fetch-assets](actions/fetch-assets/action.yml) with the data file license in `_51DEGREES_LICENSE_KEY` and its
+`cache` and `lazy` inputs, and for them the action works exactly as it did before the shared copy. With `cache`, it
+keeps `assets` in the cloud service's own Actions cache under a key of the day and the hash of the `assets` and
+`cache` inputs, restores the day's entry, or with `lazy` only looks it up, and downloads with
+`steps/fetch-assets.ps1 -Download` what the entry does not give, saving the entry when it was missing. Only the cloud
+service's repository, which the action knows by its id, takes this path. In any other repository a step that has the
+license fails and downloads nothing, because a license can reach a step without the step asking for it, as the export
+step exports every `_51DEGREES_` name and an organization secret is named `_51DEGREES_LICENSE_KEY`. Every other
 caller gives no license, and the action restores the shared copy.
 
 The [Nightly Shared Assets](.github/workflows/nightly-shared-assets.yml) workflow is the only thing, apart from the
@@ -250,16 +256,19 @@ of its run, kept for two days.
 
 The [prefetch_assets](.github/actions/prefetch_assets/action.yml) action restores the whole copy into `assets`, and
 [actions/fetch-assets](actions/fetch-assets/action.yml), for a workflow outside this framework, restores the assets
-it names. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
-told otherwise, started by its schedule or by hand and less than a day old, as
+it names. `prefetch_assets` takes the key as its `encryption-key` input. `actions/fetch-assets` takes it from
+`CACHE_ENCRYPTION_KEY` in the calling step's environment, which a workflow sets on that step alone from the secret of
+that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
+told otherwise, started by its schedule or by hand and less than 48 hours old, so the day before's copy serves until the day's is ready, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
-request, never counts. While a run that would make a newer copy is queued or running, they wait for it, for up to 30
-minutes. They decrypt and decompress the licensed files and check every file against its SHA-256 with
+request, never counts. When there is no such copy and a run that would make one is queued or running, they wait for it,
+looking every two minutes for up to 30 minutes. `prefetch_assets` restores only the assets named in its `assets` input
+when it is given. They decrypt and decompress the licensed files and check every file against its SHA-256 with
 `steps/shared-assets.ps1 -Restore`. The compressed bytes stream between gzip and openssl, so no compressed copy is
 written to disk.
 
-There is no fallback to the Distributor, because that would make a second copy. A missing copy, a copy more than a
-day old, an asset the copy does not hold, or a file that does not restore to the bytes that were published fails the
+There is no fallback to the Distributor, because that would make a second copy. A missing copy, a copy more than 48
+hours old, an asset the copy does not hold, or a file that does not restore to the bytes that were published fails the
 step, naming the workflow to run. When the day's run fails, or when the workflow first reaches `main`, start it by
 hand with `gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci`. An asset that a repository needs and
 the copy does not hold is added to `steps/shared-assets.psd1`, and the workflow is started again.

@@ -346,6 +346,15 @@ Describe 'The Nightly Shared Assets workflow' {
     }
 }
 
+Describe 'prefetch_assets restoring only some assets' {
+    It 'restores the assets it is given, or every asset when given none' {
+        $action = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..' '.github' 'actions' 'prefetch_assets' 'action.yml')
+        $action | Should -Match "(?m)^  assets:(\r?\n    .*)*\r?\n    default: ''"
+        $action | Should -Match '_51DEGREES_ASSETS: \$\{\{ inputs\.assets \}\}'
+        $action | Should -Match 'shared-assets\.ps1" -Restore -Names \$names'
+        $action | Should -Match '(?s)if \(\$names\.Count -gt 0\).*else.*shared-assets\.ps1" -Restore\r?\n'
+    }
+}
 Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_assets', 'actions/fetch-assets') {
 
     BeforeAll {
@@ -374,9 +383,12 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
         $download | Should -Match 'github-token: \$\{\{ inputs\.github-token \}\}'
     }
 
+    # The steps for the cloud service, which run only when it gives the data
+    # file license, are left out.
     It 'restores and checks the copy with the encryption key, and downloads and saves nothing else' {
         $script:Action | Should -Match '(?s)- name: Find the shared assets.*- name: Download the shared assets.*- name: Restore the (shared )?assets'
         $script:Action | Should -Match 'shared-assets\.ps1" -Restore'
-        $script:Action | Should -Not -Match 'actions/cache|distributor\.51degrees\.com'
+        $shared = @($script:Steps.Values | Where-Object { $_ -notmatch "download == 'true'" }) -join "`n"
+        $shared | Should -Not -Match 'actions/cache|fetch-assets\.ps1|distributor\.51degrees\.com'
     }
 }

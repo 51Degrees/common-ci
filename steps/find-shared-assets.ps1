@@ -24,9 +24,9 @@
 param (
     [string]$Branch = 'main',
     [string]$Repository = '51Degrees/common-ci',
-    [int]$MaxAgeHours = 24,
+    [int]$MaxAgeHours = 48,
     [int]$WaitMinutes = 30,
-    [int]$PollSeconds = 30
+    [int]$PollSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
