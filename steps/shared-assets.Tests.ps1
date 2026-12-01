@@ -265,6 +265,13 @@ Describe 'shared-assets.ps1' {
             { Invoke-Step $script:Key } | Should -Throw "*$($script:Free[1])*"
         }
 
+        # A copy in another form, as one made by another version of the
+        # workflow, is told apart from one that does not decrypt.
+        It 'fails naming an encrypted file the folder holds in another form' {
+            Rename-Item -LiteralPath (Join-Path $script:Work "shared-assets/$($script:Licensed[0]).gz.enc") -NewName "$([IO.Path]::GetFileName($script:Licensed[0])).enc"
+            { Invoke-Step $script:Key } | Should -Throw "*does not hold them in the form this step reads*$($script:Licensed[0])*"
+        }
+
         It 'restores nothing when the copy names a file outside the assets folder' {
             $manifestPath = Join-Path $script:Work 'shared-assets/sha256.json'
             $manifest = Get-Manifest
@@ -370,6 +377,6 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
     It 'restores and checks the copy with the encryption key, and downloads and saves nothing else' {
         $script:Action | Should -Match '(?s)- name: Find the shared assets.*- name: Download the shared assets.*- name: Restore the (shared )?assets'
         $script:Action | Should -Match 'shared-assets\.ps1" -Restore'
-        $script:Action | Should -Not -Match 'actions/cache|fetch-assets\.ps1|distributor\.51degrees\.com'
+        $script:Action | Should -Not -Match 'actions/cache|distributor\.51degrees\.com'
     }
 }

@@ -3,9 +3,10 @@ description: >-
   Restores the named assets into ./assets from the one copy of the data files
   and test evidence that common-ci's Nightly Shared Assets workflow downloads
   each day, decrypting the licensed files and checking every file against its
-  SHA-256. It never downloads from the Distributor or the data repository,
-  and saves nothing, so an asset the copy lacks, or a run without a copy less
-  than a day old, fails the step.
+  SHA-256. It does not download them and saves nothing, so an asset the copy
+  lacks, or a run without a copy less than a day old, fails the step. The one
+  exception is the cloud service, whose builds give the data file license in
+  _51DEGREES_LICENSE_KEY and download the assets themselves every time.
 inputs:
   assets:
     description: >-
@@ -28,13 +29,28 @@ inputs:
     default: main
 outputs:
   run-id:
-    description: The run of the Nightly Shared Assets workflow the copy came from.
+    description: >-
+      The run of the Nightly Shared Assets workflow the copy came from. Empty
+      when the assets were downloaded.
     value: ${{ steps.find.outputs.run-id }}
 runs:
   using: "composite"
   steps:
+    # The cloud service is the one exception to the shared copy. Its builds
+    # download their own data files in CI and when they publish, so that the
+    # service works with the latest files as soon as they are out each day,
+    # and they give the data file license in _51DEGREES_LICENSE_KEY to say so.
+    # Every other caller restores the shared copy and gives no license.
+    - name: Choose where the assets come from
+      id: source
+      shell: pwsh
+      run: |
+        $download = -not [string]::IsNullOrWhiteSpace($env:_51DEGREES_LICENSE_KEY)
+        "download=$("$download".ToLower())" >> $env:GITHUB_OUTPUT
+
     - name: Find the shared assets
       id: find
+      if: steps.source.outputs.download != 'true'
       shell: pwsh
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -45,6 +61,7 @@ runs:
         "run-id=$id" >> $env:GITHUB_OUTPUT
 
     - name: Download the shared assets
+      if: steps.source.outputs.download != 'true'
       uses: actions/download-artifact@v8
       with:
         name: shared-assets
@@ -57,6 +74,7 @@ runs:
     # licensed ones decrypted, each checked against the SHA-256 it was
     # published with. One the copy lacks fails the step.
     - name: Restore the assets
+      if: steps.source.outputs.download != 'true'
       shell: pwsh
       env:
         CACHE_ENCRYPTION_KEY: ${{ inputs.encryption-key }}
@@ -65,3 +83,14 @@ runs:
         $ErrorActionPreference = 'Stop'
         $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         & "${{ github.action_path }}/../../steps/shared-assets.ps1" -Restore -Names $names
+
+    # The cloud service's own download, every time, with no copy kept.
+    - name: Download the assets
+      if: steps.source.outputs.download == 'true'
+      shell: pwsh
+      env:
+        _51DEGREES_ASSETS: ${{ inputs.assets }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        & "${{ github.action_path }}/../../steps/fetch-assets.ps1" -Download -Assets $names

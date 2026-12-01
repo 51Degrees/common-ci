@@ -221,23 +221,24 @@ try {
 
     New-Item -ItemType Directory -Force -Path $Assets | Out-Null
     $failed = @()
+    $absent = @()
     foreach ($name in $wanted) {
         $target = Join-Path $Assets $name
         $partial = "$target.partial"
         New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+        $source = Join-Path $Shared ($manifest[$name].Encrypted ? "$name.gz.enc" : $name)
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+            $absent += $name
+            continue
+        }
         if ($manifest[$name].Encrypted) {
-            $source = Join-Path $Shared "$name.gz.enc"
-            $done = (Test-Path -LiteralPath $source -PathType Leaf) -and
-                (Unprotect-File $source $partial)
+            $done = Unprotect-File $source $partial
             # Removed straight away, so the job holds about one copy of the
             # assets at a time.
             Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
         } else {
-            $source = Join-Path $Shared $name
-            $done = Test-Path -LiteralPath $source -PathType Leaf
-            if ($done) {
-                Move-Item -LiteralPath $source -Destination $partial -Force
-            }
+            Move-Item -LiteralPath $source -Destination $partial -Force
+            $done = $true
         }
         if ($done -and (Get-Sha256 $partial) -eq $manifest[$name].Sha256) {
             Move-Item -LiteralPath $partial -Destination $target -Force
@@ -246,8 +247,15 @@ try {
             $failed += $name
         }
     }
+    $problems = @()
+    if ($absent.Count -gt 0) {
+        $problems += "The shared copy lists these files but does not hold them in the form this step reads, as when another version of $workflow made it: $($absent -join ', ')."
+    }
     if ($failed.Count -gt 0) {
-        throw "These files from the shared copy did not restore to the bytes that were saved: $($failed -join ', '). CACHE_ENCRYPTION_KEY may not be the key they were saved with. Nothing is downloaded in their place, so run $workflow again."
+        $problems += "These files from the shared copy did not restore to the bytes that were saved: $($failed -join ', '). CACHE_ENCRYPTION_KEY may not be the key they were saved with."
+    }
+    if ($problems.Count -gt 0) {
+        throw "$($problems -join ' ') Nothing is downloaded in their place, so run $workflow again."
     }
     Write-Host "Restored from the shared copy: $($wanted -join ', ')"
 } finally {

@@ -69,7 +69,7 @@ Downloads a data file of the given type and product from the 51Degrees Distribut
 ## Fetch Assets
 **Script: `fetch-assets.ps1`**
 
-Puts the named assets into `./assets`. In GitHub Actions it uses the assets the shared copy restored there and downloads nothing, failing for an asset that is missing, unless it is given `-Download`, which only the Nightly Shared Assets workflow passes. Elsewhere it downloads what is missing, the free files from the data repository and the licensed files from the Distributor with `_51DEGREES_LICENSE_KEY`.
+Puts the named assets into `./assets`. In GitHub Actions it uses the assets the shared copy restored there and downloads nothing, failing for an asset that is missing, unless it is given `-Download`, which only the Nightly Shared Assets workflow passes, and `actions/fetch-assets` for the cloud service, the one exception to the shared copy. Elsewhere it downloads what is missing, the free files from the data repository and the licensed files from the Distributor with `_51DEGREES_LICENSE_KEY`.
 
 ## Shared Assets
 **Scripts: `shared-assets.ps1`, `find-shared-assets.ps1`**

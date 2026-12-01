@@ -231,8 +231,14 @@ their `ci/fetch-assets.ps1` script asks for. The assets are downloaded from the 
 request and run uses that copy. No other workflow, job or step downloads them, and nothing keeps a copy in a
 repository's own Actions cache.
 
-The [Nightly Shared Assets](.github/workflows/nightly-shared-assets.yml) workflow is the only thing that downloads
-them. It runs at 00:05 UTC, before the first nightly of any repository, and can be started by hand. It downloads every
+The one exception is the cloud service. Its builds download their own data files in CI and when they publish, every
+time, so that the service works with the latest files as soon as they are out each day. They call
+[actions/fetch-assets](actions/fetch-assets/action.yml) with the data file license in `_51DEGREES_LICENSE_KEY`, and the
+action then downloads the assets it names with `steps/fetch-assets.ps1 -Download` and keeps no copy. Every other
+caller gives no license, and the action restores the shared copy.
+
+The [Nightly Shared Assets](.github/workflows/nightly-shared-assets.yml) workflow is the only thing, apart from the
+cloud service's builds, that downloads them. It runs at 00:05 UTC, before the first nightly of any repository, and can be started by hand. It downloads every
 asset that [steps/shared-assets.psd1](steps/shared-assets.psd1) names, which is every asset that any repository's
 `ci/fetch-assets.ps1` asks for, with the data file license. [steps/shared-assets.ps1](steps/shared-assets.ps1)
 `-Save` then keeps the free files, those named in [steps/free-assets.psd1](steps/free-assets.psd1), as they are,
@@ -266,7 +272,7 @@ requires assets to be located in a different place, [symbolic links](https://lea
 or regular file copies may be used to put them in the right places during build.
 
 In GitHub Actions, [steps/fetch-assets.ps1](steps/fetch-assets.ps1) never downloads an asset that is missing from
-`assets`, and fails saying where the copy comes from. Only the Nightly Shared Assets workflow passes it `-Download`.
+`assets`, and fails saying where the copy comes from. Only the Nightly Shared Assets workflow, and `actions/fetch-assets` for the cloud service, pass it `-Download`.
 Outside GitHub Actions, as on a developer's machine, it downloads what is missing.
 
 openssl reads the key from the environment, never from its command line. Only the step that encrypts the copy and the

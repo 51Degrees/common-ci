@@ -2,7 +2,8 @@ param (
     [Parameter(Mandatory)][string[]]$Assets,
     [switch]$FullCsv,
     # Downloads an asset that is not in ./assets even in GitHub Actions. Only
-    # the Nightly Shared Assets workflow passes it.
+    # the Nightly Shared Assets workflow passes it, and actions/fetch-assets
+    # for the cloud service, the one exception to the shared copy.
     [switch]$Download
 )
 $ErrorActionPreference = "Stop"

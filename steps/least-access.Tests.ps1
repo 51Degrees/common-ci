@@ -321,12 +321,35 @@ Describe 'The shared copy of the assets in <_.Name>' -ForEach $Workflows {
 }
 Describe 'Secrets in the composite actions' {
 
-    # The actions restore the shared copy and never run a caller's script or
-    # download, so none takes the data file license.
+    # The actions restore the shared copy and never run a caller's script, so
+    # none takes the data file license as an input or sets it.
     It '<_.Directory.Name> runs no caller''s script and takes no data file license' -ForEach $Actions {
         $text = Get-Content -Raw -LiteralPath $_.FullName
-        $text | Should -Not -Match 'ci/fetch-assets\.ps1|steps/fetch-assets\.ps1'
-        $text | Should -Not -Match 'license-key|_51DEGREES_LICENSE_KEY'
+        $text | Should -Not -Match 'ci/fetch-assets\.ps1'
+        $text | Should -Not -Match 'license-key|_51DEGREES_LICENSE_KEY:'
+    }
+
+    # The cloud service is the one exception to the shared copy. Its builds
+    # give the data file license, and actions/fetch-assets downloads for them
+    # in one step, which runs only then, while every other step of the action
+    # runs only when it is not given. No other action downloads.
+    It '<_.Directory.Name> downloads only for a caller that gives the data file license' -ForEach $Actions {
+        $name = $_.Directory.Name
+        $text = Get-Content -Raw -LiteralPath $_.FullName
+        foreach ($step in Get-Steps $text) {
+            $code = Get-Code $step
+            if ($code -match '_51DEGREES_LICENSE_KEY') {
+                $name | Should -Be 'fetch-assets'
+                $step | Should -Match 'id: source'
+            }
+            if ($code -match 'fetch-assets\.ps1') {
+                $name | Should -Be 'fetch-assets' -Because 'only fetch-assets downloads, for the cloud service'
+                $step | Should -Match "if: steps\.source\.outputs\.download == 'true'"
+                $step | Should -Match 'fetch-assets\.ps1" -Download -Assets \$names'
+            } elseif ($name -eq 'fetch-assets' -and $code -notmatch 'id: source') {
+                $step | Should -Match "if: steps\.source\.outputs\.download != 'true'" -Because 'a caller that downloads restores no shared copy'
+            }
+        }
     }
 
     It 'restores the shared copy in prefetch_assets and fetch-assets' -ForEach @{ Restoring = $RestoringActions } {
