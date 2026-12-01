@@ -223,52 +223,51 @@ param (
 Note that the options object is not passed in "as is". It is parsed by `run-repo-script.ps1`, and the correct parameters populated.
 
 
-### Asset Caching
+### One shared copy of the assets
 
-Some repositories need additional assets for running tests, which are fetched by the `fetch-assets.ps1` script.
-Workflows that may need assets optinally support asset caching. To use it, a caller must set the `cache-assets` input
-flag to `true`, and make sure that the assets are located in the `${{ github.workspace }}/common/assets` directory. If
-repository requires assets to be located in a different place, [symbolic links](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/new-item?view=powershell-7.2#example-7-create-a-symbolic-link-to-a-file-or-folder)
-or regular file copies may be used to put cached assets in the right places during build.
+Some repositories need additional assets for running tests, being the data files and the test evidence, which
+their `ci/fetch-assets.ps1` script asks for. The assets are downloaded from the Distributor and the
+[data repository](https://github.com/51Degrees/data) once a day, into one copy, and every repository, branch, pull
+request and run uses that copy. No other workflow, job or step downloads them, and nothing keeps a copy in a
+repository's own Actions cache.
 
-The cache key is the current date and the hash of the repository's `ci/fetch-assets.ps1`, so the cache is
-invalidated daily, as well as when the list of assets changes. No secret takes part in the key. The publishing
-workflows, `nightly-publish.yml` and `nightly-publish-main.yml`, run the prefetch and save the branch's entry. The pull
-request build runs the prefetch only for a pull request's own run whose caller sets `fill-asset-cache`, which saves the
-entry where only that pull request's runs read it, so its checks never wait for a publishing run. Every other run of
-the pull request build, such as the nightly's, builds pull request code where the branch's own runs read, so it saves
-nothing. It works out the same key and restores the branch's entry, and its jobs download any asset it lacks. The
-nightly builds the pull requests before it publishes, so the day's entry is not saved yet, and such a run restores
-the entry the day before's publishing run saved, under the same key with that day in it.
+The [Nightly Shared Assets](.github/workflows/nightly-shared-assets.yml) workflow is the only thing that downloads
+them. It runs at 00:05 UTC, before the first nightly of any repository, and can be started by hand. It downloads every
+asset that [steps/shared-assets.psd1](steps/shared-assets.psd1) names, which is every asset that any repository's
+`ci/fetch-assets.ps1` asks for, with the data file license. [steps/shared-assets.ps1](steps/shared-assets.ps1)
+`-Save` then keeps the free files, those named in [steps/free-assets.psd1](steps/free-assets.psd1), as they are,
+encrypts every other file with `openssl enc -aes-256-cbc -pbkdf2` using the `CACHE_ENCRYPTION_KEY` organization
+secret, and records the SHA-256 of every file in `sha256.json`. The workflow publishes the set as the `shared-assets`
+artifact of its run, kept for two days.
 
-In a run that fills the entry, the pull request's `ci/fetch-assets.ps1` runs in the job, and before the step, that
-takes `CACHE_ENCRYPTION_KEY`. So `fill-asset-cache` is off by default, and only `release-pull-request.yml` sets it,
-because it builds `rc` from the repository itself and nothing else.
+The [prefetch_assets](.github/actions/prefetch_assets/action.yml) action restores the whole copy into `assets`, and
+[actions/fetch-assets](actions/fetch-assets/action.yml), for a workflow outside this framework, restores the assets
+it names. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
+told otherwise, started by its schedule or by hand and less than a day old, as
+[steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
+request, never counts. While a run that would make a newer copy is queued or running, they wait for it, for up to 30
+minutes. They decrypt the licensed files and check every file against its SHA-256 with `steps/shared-assets.ps1
+-Restore`.
 
-A check that needs assets and must never download them uses
-[actions/fetch-assets](actions/fetch-assets/action.yml) in two jobs. The first runs it with `cache` and `lazy`, which
-downloads and saves the assets only when the day's entry is missing, and gives the entry's key as `cache-key`. The
-check's job passes that key back as the `cache-key` input, so the action takes every asset from that entry, downloads
-none, and fails naming any asset the entry lacks or holds encrypted but could not decrypt. When any asset is not free,
-both jobs pass `encryption-key`. The first job gives no key when no entry exists, as when such an asset was not saved
-for want of `encryption-key`, and the check's job then stops before the action, because without a key the action works
-out its own and could download.
+There is no fallback to the Distributor, because that would make a second copy. A missing copy, a copy more than a
+day old, an asset the copy does not hold, or a file that does not restore to the bytes that were published fails the
+step, naming the workflow to run. When the day's run fails, or when the workflow first reaches `main`, start it by
+hand with `gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci`. An asset that a repository needs and
+the copy does not hold is added to `steps/shared-assets.psd1`, and the workflow is started again.
 
-The cache holds the `asset-cache` folder, never `assets` itself. Before the save,
-[steps/asset-cache.ps1](steps/asset-cache.ps1) `-Save` copies the free files, those named in
-[steps/free-assets.psd1](steps/free-assets.psd1), into it as they are, and encrypts every other file into it with
-`openssl enc -aes-256-cbc -pbkdf2`, using the `CACHE_ENCRYPTION_KEY` organization secret. After the restore,
-`-Restore` moves the free files into `assets` and decrypts the others, checking each against the SHA-256 it was saved
-with. Without the secret, assets that are not all free are not saved. A restore without the secret, or with a file
-that does not decrypt to the bytes it was saved with, leaves that file out of `assets` and warns, naming it, and the
-steps that fetch the assets download it. openssl reads the key from the environment, and only the
-steps that encrypt or decrypt the cache take it.
+The reusable workflows restore the copy in each job that builds or tests when the caller sets the `cache-assets`
+input to `true`. They take it from the runs on the branch of common-ci the run uses, being `common-ci-ref`, or `main`
+when that is empty, so a change to this workflow is tried on its own branch first. The repository's
+`ci/fetch-assets.ps1` then finds its assets in the `${{ github.workspace }}/common/assets` directory. If a repository
+requires assets to be located in a different place, [symbolic links](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/new-item?view=powershell-7.2#example-7-create-a-symbolic-link-to-a-file-or-folder)
+or regular file copies may be used to put them in the right places during build.
 
-The free data files from the [data repository](https://github.com/51Degrees/data) have a cache entry of their own,
-restored into the job's clone of that repository before `ci/fetch-assets.ps1` runs. Its key is the current date and
-the hash of the files in the clone. Only the publishing workflows save it, from main, so a pull request reads main's
-entry. The data repository is cloned once per job.
+In GitHub Actions, [steps/fetch-assets.ps1](steps/fetch-assets.ps1) never downloads an asset that is missing from
+`assets`, and fails saying where the copy comes from. Only the Nightly Shared Assets workflow passes it `-Download`.
+Outside GitHub Actions, as on a developer's machine, it downloads what is missing.
 
+openssl reads the key from the environment, never from its command line. Only the step that encrypts the copy and the
+steps that decrypt it take the key, and no step that runs a repository's own scripts has it.
 
 ## Entering Directories
 
