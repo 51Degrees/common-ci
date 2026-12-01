@@ -8,13 +8,26 @@ description: >-
   licensed file is decrypted with CACHE_ENCRYPTION_KEY, which the calling step
   sets in its environment from the secret of that name. The one exception is
   the cloud service, whose builds give the data file license in
-  _51DEGREES_LICENSE_KEY and download the assets themselves every time.
+  _51DEGREES_LICENSE_KEY and download the assets themselves, with cache and
+  lazy as they always have.
 inputs:
   assets:
     description: >-
       The assets to restore, one per line, by the names in common-ci's
       steps/shared-assets.psd1.
     required: true
+  cache:
+    description: >-
+      Only with the data file license, true keeps the downloaded assets in
+      the calling repository's Actions cache, under a key of the day and the
+      assets, and restores them from there on a hit. No effect otherwise.
+    required: false
+  lazy:
+    description: >-
+      Only with the data file license and cache, true looks the day's entry
+      up without restoring it, and downloads nothing on a hit. No effect
+      otherwise.
+    required: false
   github-token:
     description: A token that reads common-ci's workflow runs and artifacts.
     required: false
@@ -80,9 +93,35 @@ runs:
         $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         & "${{ github.action_path }}/../../steps/shared-assets.ps1" -Restore -Names $names
 
-    # The cloud service's own download, every time, with no copy kept.
+    # The cloud service's own download, with cache and lazy as they have
+    # always worked for it. The key is the day and the hash of the assets and
+    # cache inputs, so an entry lasts the day, and a miss downloads the latest
+    # files.
+    - name: Hash inputs
+      id: hash-inputs
+      if: steps.source.outputs.download == 'true' && inputs.cache == 'true'
+      shell: pwsh
+      env:
+        _51DEGREES_ASSETS: ${{ inputs.assets }}
+        _51DEGREES_CACHE: ${{ inputs.cache }}
+      run: |
+        $sha1 = [Security.Cryptography.SHA1Managed]::new()
+        $key = @($env:_51DEGREES_ASSETS, $env:_51DEGREES_CACHE).Where({$_}) | Sort-Object | Join-String -Separator `n
+        $hash = [Convert]::ToHexString($sha1.ComputeHash([Text.Encoding]::Utf8.GetBytes($key)))
+        "key=$(Get-Date -Format FileDate)-$hash" >> $env:GITHUB_OUTPUT
+
+    - name: Restore cache
+      id: cache-restore
+      if: steps.source.outputs.download == 'true' && inputs.cache == 'true'
+      uses: actions/cache/restore@v5
+      with:
+        key: ${{ steps.hash-inputs.outputs.key }}
+        path: assets
+        enableCrossOsArchive: true
+        lookup-only: ${{ inputs.lazy == 'true' }}
+
     - name: Download the assets
-      if: steps.source.outputs.download == 'true'
+      if: steps.source.outputs.download == 'true' && (!inputs.lazy || steps.cache-restore.outputs.cache-hit != 'true')
       shell: pwsh
       env:
         _51DEGREES_ASSETS: ${{ inputs.assets }}
@@ -90,3 +129,11 @@ runs:
         $ErrorActionPreference = 'Stop'
         $names = @($env:_51DEGREES_ASSETS.Trim() -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         & "${{ github.action_path }}/../../steps/fetch-assets.ps1" -Download -Assets $names
+
+    - name: Save cache
+      if: steps.source.outputs.download == 'true' && inputs.cache == 'true' && steps.cache-restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        key: ${{ steps.hash-inputs.outputs.key }}
+        path: assets
+        enableCrossOsArchive: true

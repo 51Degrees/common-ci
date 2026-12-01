@@ -374,9 +374,12 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
         $download | Should -Match 'github-token: \$\{\{ inputs\.github-token \}\}'
     }
 
+    # The steps for the cloud service, which run only when it gives the data
+    # file license, are left out.
     It 'restores and checks the copy with the encryption key, and downloads and saves nothing else' {
         $script:Action | Should -Match '(?s)- name: Find the shared assets.*- name: Download the shared assets.*- name: Restore the (shared )?assets'
         $script:Action | Should -Match 'shared-assets\.ps1" -Restore'
-        $script:Action | Should -Not -Match 'actions/cache|distributor\.51degrees\.com'
+        $shared = @($script:Steps.Values | Where-Object { $_ -notmatch "download == 'true'" }) -join "`n"
+        $shared | Should -Not -Match 'actions/cache|fetch-assets\.ps1|distributor\.51degrees\.com'
     }
 }

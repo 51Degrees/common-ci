@@ -231,10 +231,13 @@ their `ci/fetch-assets.ps1` script asks for. The assets are downloaded from the 
 request and run uses that copy. No other workflow, job or step downloads them, and nothing keeps a copy in a
 repository's own Actions cache.
 
-The one exception is the cloud service. Its builds download their own data files in CI and when they publish, every
-time, so that the service works with the latest files as soon as they are out each day. They call
-[actions/fetch-assets](actions/fetch-assets/action.yml) with the data file license in `_51DEGREES_LICENSE_KEY`, and the
-action then downloads the assets it names with `steps/fetch-assets.ps1 -Download` and keeps no copy. Every other
+The one exception is the cloud service. Its builds download their own data files in CI and when they publish, so that
+the service works with the latest files as soon as they are out each day. They call
+[actions/fetch-assets](actions/fetch-assets/action.yml) with the data file license in `_51DEGREES_LICENSE_KEY` and its
+`cache` and `lazy` inputs, and for them the action works exactly as it did before the shared copy. With `cache`, it
+keeps `assets` in the cloud service's own Actions cache under a key of the day and the hash of the `assets` and
+`cache` inputs, restores the day's entry, or with `lazy` only looks it up, and downloads with
+`steps/fetch-assets.ps1 -Download` what the entry does not give, saving the entry when it was missing. Every other
 caller gives no license, and the action restores the shared copy.
 
 The [Nightly Shared Assets](.github/workflows/nightly-shared-assets.yml) workflow is the only thing, apart from the
