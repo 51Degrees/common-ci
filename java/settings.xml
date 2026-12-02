@@ -3,9 +3,14 @@
 	<servers>
 		<!-- central-publishing-maven-plugin reads this server, named by
 		     publishingServerId in the poms, and refuses an empty username or
-		     password, even with skipPublishing set. build-package.ps1 only
-		     bundles, so these placeholders are never sent and are not a
-		     credential. publish-package-maven.ps1 uploads the bundle with the
+		     password, even with skipPublishing set. build-package.ps1 passes
+		     -DskipPublishing=true last on its deploy line, so the plugin
+		     stops after writing the bundle and uploads nothing. The id is
+		     also that of Maven's own download repository, which sends these
+		     only if downloads are set to authenticate before being asked
+		     (aether.connector.http.preemptiveAuth), which nothing here sets.
+		     The placeholders are not a credential.
+		     publish-package-maven.ps1 uploads the bundle with the
 		     MAVEN_SETTINGS token. -->
 		<server>
 			<id>central</id>
