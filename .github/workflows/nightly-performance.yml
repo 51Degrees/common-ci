@@ -1,0 +1,396 @@
+# Runs the performance tests on a branch, rc by default, every night, with the
+# scripts and jobs of Nightly Publish, and draws the graphs. Only the entries
+# Nightly Publish tests that also run the performance tests are built and
+# tested, and nothing is published. The graphs keep the names Nightly Publish gives them
+# and go to gh-images for rc, because the documentation's nightly
+# benchmarks page reads them from there. Each run's figures are kept as the
+# artifact publish_performance_results@<branch>, which later runs, and the
+# pull requests compared with this branch, read as history.
+name: Nightly Performance
+
+on:
+  workflow_call:
+    inputs:
+      repo-name:
+        type: string
+        required: true
+      branch:
+        description: 'Branch to test; empty uses the branch the workflow runs on'
+        type: string
+        default: rc
+      images-branch:
+        description: 'Branch the graphs are pushed to; empty uses gh-images for rc and perf-images/<branch> for any other branch'
+        type: string
+        default: ''
+      build-platform:
+        type: string
+        default: ubuntu-latest
+      org-name:
+        type: string
+        default: 51degrees
+      user:
+        type: string
+        default: Automation51D
+      email:
+        type: string
+        default: "51DCI@51Degrees.com"
+      dryrun:
+        description: 'Draw the graphs without pushing them, and keep no history'
+        type: boolean
+        default: false
+      cache-assets:
+        description: 'Restore the shared copy of the assets, which common-ci''s Nightly Shared Assets workflow downloads once a day, in each test job'
+        type: boolean
+        default: false
+      common-ci-ref:
+        type: string
+        default: ''
+      examples-branch:
+        description: 'Examples repo branch for the tests; empty keeps the one in options.json'
+        type: string
+        default: ''
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  Configure:
+    runs-on: ubuntu-latest
+    outputs:
+      options: ${{ steps.configure.outputs.options }}
+      runperformance: ${{ steps.configure.outputs.runperformance }}
+      version: ${{ steps.configure.outputs.version }}
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Install GitVersion
+        run: ./steps/install-gitversion.ps1
+
+      - name: Configure
+        id: configure
+        env:
+          CI_ACCESS_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: |
+          ./nightly-publish.configure.ps1 `
+          -RepoName ${{ inputs.repo-name }} `
+          -OrgName ${{ inputs.org-name }} `
+          -Branch $env:_51DEGREES_BRANCH `
+          -GitHubOutput $Env:GITHUB_OUTPUT `
+          -GitHubUser ${{ inputs.user }} `
+          -GitHubEmail ${{ inputs.email }} `
+          -BuildPlatform ${{ inputs.build-platform }} `
+          -Performance Only
+
+  PreBuild:
+    needs: Configure
+    if: ${{ needs.Configure.outputs.runperformance }}
+    strategy:
+      matrix:
+        options: ${{ fromJSON(needs.configure.outputs.options ) }}
+    name: Pre Build - ${{ matrix.options.name }}
+    runs-on: ${{ matrix.options.image }}
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+        if: ${{ matrix.options.packagerequirement }}
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Install Runtime
+        if: matrix.options.Language != '' && matrix.options.LanguageVersion != ''
+        uses: ./.github/actions/install_runtime
+        with:
+          language: ${{ matrix.options.Language }}
+          version: ${{ matrix.options.LanguageVersion }}
+
+      # The CI secrets the repository's own build and test scripts read, as
+      # its ci/ci-secrets.psd1 lists them on the branch this job builds.
+      - name: Read the repository's list of CI secrets
+        if: ${{ matrix.options.packagerequirement }}
+        env:
+          GH_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
+          _51DEGREES_REPOSITORY: ${{ inputs.org-name }}/${{ inputs.repo-name }}
+          _51DEGREES_REF: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: ./steps/get-caller-ci-secrets.ps1 -Repository $env:_51DEGREES_REPOSITORY -Ref $env:_51DEGREES_REF -Path caller-ci-secrets.psd1
+
+      # The secrets and variables, each under its own name, for the
+      # steps that follow. The secrets context is read here alone.
+      - name: Export secrets and variables
+        if: ${{ matrix.options.packagerequirement }}
+        env:
+          _51DEGREES_SECRETS: ${{ toJSON(secrets) }}
+          _51DEGREES_VARS: ${{ toJSON(vars) }}
+        run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -CallerList caller-ci-secrets.psd1
+
+      - name: PreBuild
+        if: ${{ matrix.options.packagerequirement }}
+        env:
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: |
+          $Options = $(ConvertFrom-Json -AsHashtable '${{ toJSON(matrix.options) }}')
+          ./nightly-publish.prebuild.ps1 `
+          -RepoName ${{ inputs.repo-name }} `
+          -OrgName ${{ inputs.org-name }} `
+          -Branch $env:_51DEGREES_BRANCH `
+          -Options $Options `
+          -GitHubUser ${{ inputs.user }} `
+          -GitHubEmail ${{ inputs.email }} `
+          -DryRun $true
+
+      - name: Upload Package Artifact
+        uses: actions/upload-artifact@v7
+        if: ${{ success() && matrix.options.packagerequirement }}
+        with:
+          name: package_${{ matrix.options.name }}
+          path: ${{ github.workspace }}/package-files
+          if-no-files-found: ignore
+          include-hidden-files: true
+          # Signed packages of a version nobody released, kept only for this run.
+          retention-days: 1
+
+  Build:
+    runs-on: ${{ inputs.build-platform }}
+    needs: [ PreBuild, Configure ]
+    if: ${{ needs.Configure.outputs.runperformance }}
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Download Package Artifacts
+        if: ${{ success() }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: package_*
+          path: ${{ github.workspace }}/package-files
+
+      # The secrets and variables, each under its own name, for the
+      # steps that follow. The secrets context is read here alone.
+      # This job signs the packages it builds, so it takes the signing names.
+      # A repository's build may stop without them, as .NET's does.
+      - name: Export secrets and variables
+        env:
+          _51DEGREES_SECRETS: ${{ toJSON(secrets) }}
+          _51DEGREES_VARS: ${{ toJSON(vars) }}
+        run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -Sign
+
+      - name: Build
+        env:
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: |
+          $Options = @{}
+          $Options.Add("Version", "${{ needs.configure.outputs.version }}")
+          ./nightly-publish.build.ps1 `
+          -RepoName ${{ inputs.repo-name }} `
+          -OrgName ${{ inputs.org-name }} `
+          -Branch $env:_51DEGREES_BRANCH `
+          -Options $Options `
+          -GitHubUser ${{ inputs.user }} `
+          -GitHubEmail ${{ inputs.email }} `
+          -DryRun $true
+
+      - name: Upload Package Artifact
+        uses: actions/upload-artifact@v7
+        if: ${{ success() }}
+        with:
+          name: package
+          path: ${{ github.workspace }}/package
+          if-no-files-found: ignore
+          include-hidden-files: true
+          # Signed packages of a version nobody released, kept only for this run.
+          retention-days: 1
+
+  Test:
+    needs: [ Build, Configure ]
+    if: ${{ needs.Configure.outputs.runperformance }}
+    strategy:
+      fail-fast: false
+      matrix:
+        options: ${{ fromJSON(needs.configure.outputs.options ) }}
+    name: Test - ${{ matrix.options.name }}
+    runs-on: ${{ matrix.options.image }}
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout Common
+        if: ${{ matrix.options.packagerequirement }}
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Download Package Artifact
+        if: ${{ success() && matrix.options.packagerequirement }}
+        uses: actions/download-artifact@v8
+        with:
+          name: package
+          path: ${{ github.workspace }}/package
+
+      - name: Install Runtime
+        if: matrix.options.Language != '' && matrix.options.LanguageVersion != ''
+        uses: ./.github/actions/install_runtime
+        with:
+          language: ${{ matrix.options.Language }}
+          version: ${{ matrix.options.LanguageVersion }}
+
+      # The assets come from the one copy common-ci's Nightly Shared Assets
+      # workflow downloads each day, made by the branch of common-ci this run
+      # uses. Only an entry that tests the package has the common-ci checkout
+      # the action runs from, and only it reads the assets.
+      - name: Restore the shared assets
+        if: ${{ inputs.cache-assets && matrix.options.packagerequirement }}
+        uses: ./.github/actions/prefetch_assets
+        with:
+          encryption-key: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+          github-token: ${{ secrets.CI_ACCESS_TOKEN }}
+          common-ci-branch: ${{ inputs.common-ci-ref || 'main' }}
+
+      # The CI secrets the repository's own build and test scripts read, as
+      # its ci/ci-secrets.psd1 lists them on the branch this job builds.
+      - name: Read the repository's list of CI secrets
+        if: ${{ success() && matrix.options.packagerequirement }}
+        env:
+          GH_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
+          _51DEGREES_REPOSITORY: ${{ inputs.org-name }}/${{ inputs.repo-name }}
+          _51DEGREES_REF: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: ./steps/get-caller-ci-secrets.ps1 -Repository $env:_51DEGREES_REPOSITORY -Ref $env:_51DEGREES_REF -Path caller-ci-secrets.psd1
+
+      # The secrets and variables, each under its own name, for the
+      # steps that follow. The secrets context is read here alone.
+      - name: Export secrets and variables
+        if: ${{ success() && matrix.options.packagerequirement }}
+        env:
+          _51DEGREES_SECRETS: ${{ toJSON(secrets) }}
+          _51DEGREES_VARS: ${{ toJSON(vars) }}
+        run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -CallerList caller-ci-secrets.psd1
+
+      - name: Test
+        if: ${{ success() && matrix.options.packagerequirement }}
+        env:
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+          # Through env rather than inline, so the branch name is never
+          # parsed as PowerShell.
+          _51DEGREES_EXAMPLES_BRANCH: ${{ inputs.examples-branch }}
+          # The data file license, for the data file update example tests
+          # that this step runs.
+          _51DEGREES_LICENSE_KEY: ${{ secrets.LICENSE_KEY_V4TAC_IPIV4ENTERPRISE }}
+        run: |
+          $Options = $(ConvertFrom-Json -AsHashtable '${{ toJSON(matrix.options) }}')
+          # Overrides every matrix entry. run-script.ps1 only hands it to
+          # scripts declaring an ExamplesBranch parameter, so repos without
+          # one are unaffected.
+          if ([string]::IsNullOrEmpty($env:_51DEGREES_EXAMPLES_BRANCH) -eq $false)
+          {
+            $Options["ExamplesBranch"] = $env:_51DEGREES_EXAMPLES_BRANCH
+          }
+          ./nightly-publish.test.ps1 `
+          -RepoName ${{ inputs.repo-name }} `
+          -OrgName ${{ inputs.org-name }} `
+          -Branch $env:_51DEGREES_BRANCH `
+          -Options $Options `
+          -GitHubUser ${{ inputs.user }} `
+          -GitHubEmail ${{ inputs.email }} `
+          -DryRun $true
+
+      - name: Upload Performance Results Artifact
+        uses: actions/upload-artifact@v7
+        if: ${{ matrix.options.RunPerformance }}
+        with:
+          name: performance_results-publish-${{ matrix.options.name }}
+          path: ${{ inputs.repo-name }}/test-results/performance-summary/results_*.json
+
+      - name: Publish Test Results
+        if: ${{ !cancelled() && matrix.options.packagerequirement }}
+        uses: ./.github/actions/publish_test_results
+        with:
+          repo-name: ${{ inputs.repo-name }}
+          name: ${{ matrix.options.name }}
+          skip-unit: true
+          skip-performance: true
+
+  ComparePerformance:
+    name: Compare Performance
+    runs-on: ubuntu-latest
+    if: ${{ needs.Configure.outputs.runperformance }}
+    needs: [Configure, Test]
+    # Nightly Publish's ComparePerformance writes gh-images too, until the
+    # repository sets skip-compare-performance, and each run replaces the
+    # branch. One at a time, so neither loses the other's push mid-way.
+    concurrency:
+      group: compare-performance-${{ inputs.repo-name }}
+      cancel-in-progress: false
+    outputs:
+      outcome: ${{ steps.compare.outcome }}
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Download Performance Results Artifact
+        uses: actions/download-artifact@v8
+        with:
+          pattern: performance_results-publish-*
+          merge-multiple: true
+
+      # Continues on failure, so that tonight's figures are still kept as
+      # history. ReportComparePerformance turns the run red.
+      - name: Compare Performance
+        id: compare
+        continue-on-error: true
+        env:
+          CI_ACCESS_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+          # rc's graphs are the ones the documentation shows.
+          _51DEGREES_IMAGES_BRANCH: ${{ inputs.images-branch != '' && inputs.images-branch || ((inputs.branch != '' && inputs.branch || github.ref_name) == 'rc' && 'gh-images' || '') }}
+        run: |
+          ./nightly-publish.compare-performance.ps1 `
+          -RepoName '${{ inputs.repo-name }}' `
+          -OrgName '${{ inputs.org-name }}' `
+          -Branch $env:_51DEGREES_BRANCH `
+          -ImagesBranch $env:_51DEGREES_IMAGES_BRANCH `
+          -GitHubOutput $Env:GITHUB_OUTPUT `
+          -Options (ConvertFrom-Json -AsHashtable '${{ needs.Configure.outputs.options }}') `
+          -RunId '${{ github.run_id }}' `
+          -GitHubUser '${{ inputs.user }}' `
+          -GitHubEmail '${{ inputs.email }}' `
+          -DryRun ([bool]::Parse('${{ inputs.dryrun }}'))
+
+      # The name steps/compare-performance.ps1 reads the history from.
+      - name: Escape Branch Name
+        id: escape_branch
+        env:
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: |
+          "name=" + $env:_51DEGREES_BRANCH -replace '[":<>|*?/\\\r\n]', '-' | Out-File $env:GITHUB_OUTPUT -Append
+
+      # A dry run leaves no figure in the history.
+      - name: Upload Performance Results Artifact
+        if: ${{ !inputs.dryrun }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: publish_performance_results@${{ steps.escape_branch.outputs.name }} # https://github.com/actions/upload-artifact/issues/22
+          path: ${{ github.workspace }}/results_*.json
+          if-no-files-found: ignore
+          include-hidden-files: true
+
+  ReportComparePerformance:
+    name: Report Compare Performance
+    runs-on: ubuntu-latest
+    needs: ComparePerformance
+    if: ${{ !cancelled() && needs.ComparePerformance.outputs.outcome == 'failure' }}
+    steps:
+      - name: Report Failure
+        run: |
+          Write-Output "::error title=Compare Performance failed::See the log of the Compare Performance job. The performance graphs may not have updated."
+          exit 1

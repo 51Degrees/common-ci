@@ -32,6 +32,10 @@ on:
       branch: # Branch to use if not one calling this
         type: string
         default: ''
+      performance-branch:
+        description: 'Branch whose performance history the pull requests are compared with, such as rc where Nightly Performance runs on rc; empty uses branch'
+        type: string
+        default: ''
       build-test-timeout-minutes:
         type: number
         default: 120
@@ -95,8 +99,9 @@ jobs:
       common-ci-ref: ${{ inputs.common-ci-ref }}
       branch: ${{ needs.GetPullRequests.outputs.branch }}
       # The history to compare performance against is the branch the nightly
-      # runs for, as only that branch's publish runs record it.
-      performance-branch: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+      # runs for, as only that branch's publish runs record it, unless the
+      # caller names the branch Nightly Performance records it for.
+      performance-branch: ${{ inputs.performance-branch != '' && inputs.performance-branch || (inputs.branch != '' && inputs.branch || github.ref_name) }}
       build-test-timeout-minutes: ${{ inputs.build-test-timeout-minutes }}
       skip-compare-performance: ${{ inputs.skip-compare-performance }}
     secrets: inherit

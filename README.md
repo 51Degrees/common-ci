@@ -265,7 +265,7 @@ Each of the triggers shown is described at a high level. More detail is provided
 A repository with an `rc` branch takes every change to its default branch through `rc`. For such a repository the nightly works on `rc`:
 
 - The nightly's own pull requests, being the data file, package, submodule, example asset and copyright updates, target `rc`.
-- The Pull Requests job builds and merges pull requests into `rc`, and never merges into the default branch. Their performance is still compared with the default branch's history, as only its publish runs record one.
+- The Pull Requests job builds and merges pull requests into `rc`, and never merges into the default branch. Their performance is compared with the default branch's history, which its publish runs record, unless the repository runs Nightly Performance on `rc` and passes `performance-branch`, as [Nightly Release Candidate and Nightly Performance](#nightly-release-candidate-and-nightly-performance) says.
 
 These updates therefore wait on `rc`, and reach the default branch and the published packages with the next release, when `rc` is merged into the default branch. A new property in a data file, for example, is published with the next release rather than the next night. A repository without `rc` works as before. `steps/get-target-branch.ps1` makes the decision.
 
@@ -318,6 +318,17 @@ The wrapper should usually just be a combination of other nightly workflows, wit
 One limitation of such approach is that GitHub's scheduled pipelines always run from `main`, but we need to be able to schedule them on any branch. To work around this limitation a separate scheduler workflow (`nightly-pipeline-prerelease.yml`) is used. Its only task is to trigger the Nightly Pipeline workflow from the specified branch, using the GitHub API.
 
 The unified nightly pipeline is opt-in. Only repositories that need to run the nightly suite from branches other than `main` have to use it. Other repositories can continue using the previous system, based on `workflow_run` triggers.
+
+### Nightly Release Candidate and Nightly Performance
+
+A repository with an `rc` branch changes its default branch only when it releases, so a nightly that builds the default branch says little about the next release. Two reusable workflows build `rc` instead. Each repository calls them from a small scheduled workflow of the same name, at its own time of night, and [DASHBOARD.md](DASHBOARD.md) shows their badges.
+
+- `nightly-release-candidate.yml` builds and tests `rc` with the same scripts, jobs and entries of `ci/options.json` as Nightly Publish. It has no Package job, it tells every build and test script it is a dry run, and it leaves out the version checks, because `rc` may already carry the next minor version. It leaves the performance tests to Nightly Performance.
+- `nightly-performance.yml` builds and tests only the entries Nightly Publish tests that also run the performance tests, then draws the graphs. The graphs keep the names Nightly Publish gives them and go to `gh-images`, which the documentation's nightly benchmarks page reads. Each night's figures are kept as the artifact `publish_performance_results@rc`, which later nights use as history. The history starts again on `rc`, so the graphs show one point on the first night, and a figure fails the comparison only once ten nights are recorded.
+
+A repository that uses Nightly Performance sets `skip-compare-performance` where its Nightly Pipeline and Publish workflows call Nightly Publish, so that only one workflow writes `gh-images`. It also sets `performance-branch` to `rc` wherever it calls Nightly Pull Requests, Nightly PRs to Main or the release pull request workflow, its Nightly Pipeline and any workflow it dispatches by hand alike, so that pull requests are compared with the history Nightly Performance records.
+
+Both take `branch`, which is `rc` unless the caller names another. Nightly Performance also takes `images-branch`, which is `gh-images` for `rc` and `perf-images/<branch>` for any other branch unless the caller names one, and `dryrun`, which draws the graphs without pushing them or keeping the figures.
 
 ### Monthly Copyright Update
 

@@ -7,6 +7,9 @@ param (
     [string]$RunId = '0',
     [string]$GitHubUser,
     [string]$GitHubEmail,
+    # The branch the graphs are pushed to, as steps/compare-performance.ps1
+    # says. Empty chooses from $Branch.
+    [string]$ImagesBranch = "",
     [bool]$DryRun
 )
 $ErrorActionPreference = "Stop"
@@ -20,5 +23,5 @@ Write-Output "::group::Clone $RepoName"
 Write-Output "::endgroup::"
 
 Write-Output "::group::Compare Performance Results"
-./steps/compare-performance.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch -AllOptions $Options -DryRun $DryRun -Publish
+./steps/compare-performance.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch -AllOptions $Options -ImagesBranch $ImagesBranch -DryRun $DryRun -Publish
 Write-Output "::endgroup::"

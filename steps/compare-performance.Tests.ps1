@@ -12,7 +12,7 @@ BeforeAll {
 
     $script:Runner = Join-Path $TestDrive 'runner.ps1'
     Set-Content -Path $script:Runner -Value @'
-param($Step, $Zips, $Names, [switch]$Publish, [switch]$NoGitHub)
+param($Step, $Zips, $Names, $Branch = 'main', $ImagesBranch = '', [switch]$Publish, [switch]$NoGitHub)
 $ErrorActionPreference = 'Stop'
 $global:Zips = $Zips
 $global:NoGitHub = $NoGitHub
@@ -28,7 +28,7 @@ $options = @($Names -split ',' | ForEach-Object {
     @{ Name = $_; RunPerformance = $true }
 })
 & $Step -RepoName demo -OrgName org -AllOptions $options -DryRun $true `
-    -Publish:$Publish
+    -Branch $Branch -ImagesBranch $ImagesBranch -Publish:$Publish
 exit $LASTEXITCODE
 '@
 
@@ -42,6 +42,8 @@ exit $LASTEXITCODE
         param(
             [Parameter(Mandatory)][System.Collections.IDictionary]$Current,
             [System.Collections.IDictionary]$History = @{},
+            [string]$Branch = 'main',
+            [string]$ImagesBranch = '',
             [switch]$Publish,
             [switch]$NoGitHub
         )
@@ -89,6 +91,7 @@ exit $LASTEXITCODE
             $log = & $script:Pwsh -NoProfile -File $script:Runner `
                 -Step $script:Step -Zips $zips `
                 -Names ($Current.Keys -join ',') `
+                -Branch $Branch -ImagesBranch $ImagesBranch `
                 -Publish:$Publish -NoGitHub:$NoGitHub 2>&1 | Out-String
             $code = $LASTEXITCODE
         } finally {
@@ -330,6 +333,23 @@ Describe 'compare-performance.ps1' {
         It 'draws an empty graph above zero when no figure is usable' {
             [double]$script:Drawn[3][1].Value | Should -Be 0
             [double]$script:Drawn[3][2].Value | Should -Be 1
+        }
+
+        It 'commits the graphs of main to gh-images' {
+            git -C (Join-Path $script:Graphs.Folder demo) branch --show-current |
+                Should -Be 'gh-images'
+        }
+
+        It 'commits the graphs of <Branch> to <Expected>' -ForEach @(
+            @{ Branch = 'rc'; ImagesBranch = ''; Expected = 'perf-images/rc' }
+            @{ Branch = 'rc'; ImagesBranch = 'gh-images'; Expected = 'gh-images' }
+        ) {
+            $run = Invoke-Step -Publish -Branch $Branch -ImagesBranch $ImagesBranch `
+                -Current @{ tight = New-Results '1000' } `
+                -History @{ tight = $script:Steady }
+            $run.Code | Should -Be 0
+            git -C (Join-Path $run.Folder demo) branch --show-current |
+                Should -Be $Expected
         }
     }
 }

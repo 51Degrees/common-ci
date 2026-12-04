@@ -9,7 +9,10 @@ param (
     [Parameter(Mandatory=$true)]
     [string]$GitHubOutput,
     [bool]$DryRun,
-    [string]$BuildPlatform = "ubuntu-latest"
+    [string]$BuildPlatform = "ubuntu-latest",
+    # Which entries run the performance tests, as steps/performance-options.ps1
+    # says.
+    [ValidateSet('All', 'Only', 'None')][string]$Performance = 'All'
 )
 $ErrorActionPreference = "Stop"
 
@@ -48,6 +51,7 @@ Write-Output "::endgroup::"
 
 Write-Output "::group::Get Options"
 $Options = Get-Content $RepoName/ci/options.json | ConvertFrom-Json
+$Options = @(./steps/performance-options.ps1 -Options $Options -Performance $Performance)
 Write-Output $Options
 
 $RequiredOptions = @()

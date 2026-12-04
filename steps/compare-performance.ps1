@@ -4,6 +4,10 @@ param (
     [Parameter(Mandatory)]$AllOptions,
     [string]$Branch = "main",
     [switch]$Publish,
+    # The branch the graphs are pushed to. Empty chooses from $Branch, as
+    # below. The nightly performance run on rc names gh-images, because the
+    # documentation's benchmarks page reads the graphs from there.
+    [string]$ImagesBranch = "",
     [bool]$DryRun = $false
 )
 $ErrorActionPreference = "Stop"
@@ -244,7 +248,8 @@ try {
         # gh-images is used for main for compatibility, other branches use
         # perf-images/ prefix instead of gh-images/ to avoid collisions with
         # the gh-images branch
-        $imagesBranch = $Branch -ceq 'main' ? 'gh-images' : "perf-images/$Branch"
+        $imagesBranch = $ImagesBranch ? $ImagesBranch :
+            $Branch -ceq 'main' ? 'gh-images' : "perf-images/$Branch"
         Write-Host "(Re)creating $imagesBranch branch..."
         git -C $RepoName update-ref -d refs/heads/$imagesBranch # delete local $imagesBranch if exists
         git -C $RepoName switch --orphan $imagesBranch
