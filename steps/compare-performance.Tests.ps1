@@ -44,6 +44,8 @@ exit $LASTEXITCODE
             [System.Collections.IDictionary]$History = @{},
             [string]$Branch = 'main',
             [string]$ImagesBranch = '',
+            # Configurations that have history but no results tonight.
+            [string[]]$Missing = @(),
             [switch]$Publish,
             [switch]$NoGitHub
         )
@@ -90,7 +92,7 @@ exit $LASTEXITCODE
         try {
             $log = & $script:Pwsh -NoProfile -File $script:Runner `
                 -Step $script:Step -Zips $zips `
-                -Names ($Current.Keys -join ',') `
+                -Names (@($Current.Keys) + $Missing -join ',') `
                 -Branch $Branch -ImagesBranch $ImagesBranch `
                 -Publish:$Publish -NoGitHub:$NoGitHub 2>&1 | Out-String
             $code = $LASTEXITCODE
@@ -230,6 +232,19 @@ Describe 'compare-performance.ps1' {
             $run.Code | Should -Not -Be 0
         }
 
+        It 'fails when a configuration with history has no results tonight' {
+            $run = Invoke-Step -Missing 'gone' -Current @{ tight = New-Results '1000' } `
+                -History @{ tight = $script:Steady; gone = $script:Steady }
+            $run.Code | Should -Not -Be 0
+            $run.Log | Should -Match "No results for 'gone'"
+        }
+
+        It 'passes when a configuration with no history has no results tonight' {
+            $run = Invoke-Step -Missing 'new' -Current @{ tight = New-Results '1000' } `
+                -History @{ tight = $script:Steady }
+            $run.Code | Should -Be 0
+        }
+
         It 'still compares the other metrics and configurations' {
             $current = [ordered]@{
                 first  = '{"HigherIsBetter":{"Bad":-1,"Good":5}}'
@@ -333,6 +348,17 @@ Describe 'compare-performance.ps1' {
         It 'draws an empty graph above zero when no figure is usable' {
             [double]$script:Drawn[3][1].Value | Should -Be 0
             [double]$script:Drawn[3][2].Value | Should -Be 1
+        }
+
+        It 'draws the graph of a configuration with no results tonight from its history, and still fails' {
+            $run = Invoke-Step -Publish -Missing 'gone' `
+                -Current @{ tight = New-Results '1000' } `
+                -History @{ tight = $script:Steady; gone = $script:Steady }
+            $run.Code | Should -Not -Be 0
+            $run.Log | Should -Match "No results for 'gone'"
+            $run.Log | Should -Match "Drawing 'Rate' \(HigherIsBetter\) from the history alone"
+            Join-Path $run.Folder 'demo/perf-graph-gone-Rate-latest.png' | Should -Exist
+            Join-Path $run.Folder 'demo/perf-graph-tight-Rate-latest.png' | Should -Exist
         }
 
         It 'commits the graphs of main to gh-images' {

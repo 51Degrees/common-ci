@@ -274,8 +274,20 @@ try {
         if (!(Test-Path $currentResultsPath)) {
             # Earlier results mean this configuration's graph has stopped updating.
             # Without any, the configuration has no graph to keep up to date.
-            if ($artifacts | Where-Object { Get-Artifact-Result -Artifact $_ -Name $options.Name }) {
+            [System.Collections.ArrayList]$history = @()
+            $artifacts | Sort-Object -Property created_at | ForEach-Object {if ($result = Get-Artifact-Result -Artifact $_ -Name $options.Name) {[void]$history.Add($result)}}
+            if ($history.Count -gt 0) {
                 $stoppedGraphs += $options.Name
+                # The images branch holds only what is drawn tonight, so the
+                # graph is drawn from the history alone, rather than leaving the
+                # documentation with a missing image.
+                $higherIsBetterHistory = $history.Where({$null -ne $_.HigherIsBetter})
+                $metrics = @($higherIsBetterHistory | ForEach-Object { $_.HigherIsBetter.Keys }) | Select-Object -Unique
+                foreach ($metric in $metrics) {
+                    Write-Host "Drawing '$metric' (HigherIsBetter) from the history alone"
+                    $figures = Get-UsableFigures -Results $higherIsBetterHistory -Section HigherIsBetter -Metric $metric
+                    Generate-PerformanceResults -Name $options.Name -MetricName $metric -Dates $figures.Dates -Values $figures.Values -NoCurrentFigure -HigherIsBetter
+                }
             }
             Write-Output "::warning::The file '$currentResultsPath' did not exist, so '$($options.Name)' was not compared"
             continue
