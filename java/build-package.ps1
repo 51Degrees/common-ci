@@ -10,6 +10,8 @@ param(
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 
+. (Join-Path $PSScriptRoot 'publishing-bundle.ps1')
+
 # The packages are signed with the signing secrets, which the job that signs
 # exports under these names. Each is read at the point of use below.
 foreach ($name in 'JAVA_KEY_PGP_FILE', 'JAVA_GPG_KEY_PASSPHRASE',
@@ -97,26 +99,13 @@ try {
         throw "Expected exactly one central-publishing/central-bundle.zip below '$RepoName' but found $($bundles.Count)$found"
     }
     Write-Host "Found $($bundles[0].FullName)"
-    Copy-Item $bundles[0].FullName $packagePath
 
     # Maven 3.10 writes local repository files into the staging directory, the
-    # publishing plugin bundles them, and Central rejects the bundle because of them.
+    # publishing plugin bundles them, and Central rejects the bundle because of
+    # them. publishing-bundle.ps1 says why the copy is read back as a stream.
     Write-Host "Removing local repository files from the publishing bundle"
-    $localRepoFiles = 'maven-metadata-local.xml', '_remote.repositories'
-    $bundle = [System.IO.Compression.ZipFile]::Open("$packagePath/central-bundle.zip", 'Update')
-    try {
-        foreach ($entry in @($bundle.Entries)) {
-            $parts = $entry.FullName -split '[\\/]'
-            $name = $parts[-1]
-            # Each file is matched together with its checksums, e.g. _remote.repositories.sha1
-            if ($parts -contains '.locks' -or $localRepoFiles.Where({ $name -eq $_ -or $name.StartsWith("$_.") })) {
-                Write-Host "Removing $($entry.FullName)"
-                $entry.Delete()
-            }
-        }
-    } finally {
-        $bundle.Dispose()
-    }
+    Copy-PublishingBundle $bundles[0].FullName "$packagePath/central-bundle.zip"
+    Test-PublishingBundle "$packagePath/central-bundle.zip"
 } finally {
     Write-Host "Leaving '$RepoName'"
     Pop-Location
