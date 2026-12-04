@@ -210,10 +210,14 @@ function Generate-PerformanceResults {
         if ($Values.Count -lt 10) {
             Write-Warning "There are only '$($Values.Count - 1)' historic results, so this will not be considered a failure"
         } else {
-            exit 1
+            # Failed at the end, so the other graphs and the push still happen.
+            $script:outsideLimits += "$Name $MetricName"
         }
     }
 }
+
+# The figures outside the acceptable limits, which fail the step at the end.
+$outsideLimits = @()
 
 # Done first, so that no failure below can leave a broken figure in the files
 # uploaded as history. The figures read here still include them, because a metric
@@ -282,7 +286,9 @@ try {
                 # graph is drawn from the history alone, rather than leaving the
                 # documentation with a missing image.
                 $higherIsBetterHistory = $history.Where({$null -ne $_.HigherIsBetter})
-                $metrics = @($higherIsBetterHistory | ForEach-Object { $_.HigherIsBetter.Keys }) | Select-Object -Unique
+                # The metrics of the latest run, as tonight would have drawn,
+                # so the graph of a metric since removed does not come back.
+                $metrics = @($higherIsBetterHistory | Select-Object -Last 1 | ForEach-Object { $_.HigherIsBetter.Keys })
                 foreach ($metric in $metrics) {
                     Write-Host "Drawing '$metric' (HigherIsBetter) from the history alone"
                     $figures = Get-UsableFigures -Results $higherIsBetterHistory -Section HigherIsBetter -Metric $metric
@@ -342,9 +348,14 @@ try {
     Write-Host "Please remove '$plotTmp' manually 🙂"
 }
 
-# Last, so that one broken figure costs neither the other graphs nor the push.
-# No release depends on this exit code.
+# Last, so that one broken figure, or one outside its limits, costs neither the
+# other graphs nor the push. No release depends on this exit code.
+if ($outsideLimits.Count -gt 0) {
+    Write-Host "Failing, because these figures are outside the acceptable limits: $($outsideLimits -join ', ')"
+}
 if ($droppedFigures.Count -gt 0) {
     Write-Host "Failing, because these figures were dropped: $($droppedFigures -join ', ')"
+}
+if ($outsideLimits.Count -gt 0 -or $droppedFigures.Count -gt 0) {
     exit 1
 }

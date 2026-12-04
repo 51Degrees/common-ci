@@ -357,8 +357,31 @@ Describe 'compare-performance.ps1' {
             $run.Code | Should -Not -Be 0
             $run.Log | Should -Match "No results for 'gone'"
             $run.Log | Should -Match "Drawing 'Rate' \(HigherIsBetter\) from the history alone"
-            Join-Path $run.Folder 'demo/perf-graph-gone-Rate-latest.png' | Should -Exist
+            git -C (Join-Path $run.Folder demo) ls-tree --name-only HEAD |
+                Should -Contain 'perf-graph-gone-Rate-latest.png'
             Join-Path $run.Folder 'demo/perf-graph-tight-Rate-latest.png' | Should -Exist
+        }
+
+        It 'draws only the metrics of the latest run for a configuration with no results tonight' {
+            $old = '{"HigherIsBetter":{"Rate":1000,"Old":5}}'
+            $run = Invoke-Step -Publish -Missing 'gone' `
+                -Current @{ tight = New-Results '1000' } `
+                -History @{ tight = $script:Steady; gone = @($old) + $script:Steady }
+            Join-Path $run.Folder 'demo/perf-graph-gone-Rate-latest.png' | Should -Exist
+            Join-Path $run.Folder 'demo/perf-graph-gone-Old-latest.png' | Should -Not -Exist
+        }
+
+        It 'still commits every graph when a figure is outside its limits, and fails' {
+            $ten = @($script:Steady) + @(New-Results '1000')
+            $run = Invoke-Step -Publish -Current ([ordered]@{
+                    slow = New-Results '10'
+                    tight = New-Results '1000'
+                }) -History @{ slow = $ten; tight = $ten }
+            $run.Code | Should -Not -Be 0
+            $run.Log | Should -Match 'outside the acceptable limits: slow Rate'
+            $tree = git -C (Join-Path $run.Folder demo) ls-tree --name-only HEAD
+            $tree | Should -Contain 'perf-graph-slow-Rate-latest.png'
+            $tree | Should -Contain 'perf-graph-tight-Rate-latest.png'
         }
 
         It 'commits the graphs of main to gh-images' {
