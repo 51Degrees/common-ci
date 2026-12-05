@@ -236,7 +236,16 @@ Describe 'compare-performance.ps1' {
             $run = Invoke-Step -Missing 'gone' -Current @{ tight = New-Results '1000' } `
                 -History @{ tight = $script:Steady; gone = $script:Steady }
             $run.Code | Should -Not -Be 0
-            $run.Log | Should -Match "No results for 'gone'"
+            $run.Log | Should -Match "no results for 'gone'"
+        }
+
+        It 'reports every reason when a graph stops and a figure is outside its limits' {
+            $ten = @($script:Steady) + @(New-Results '1000')
+            $run = Invoke-Step -Missing 'gone' -Current @{ slow = New-Results '10' } `
+                -History @{ slow = $ten; gone = $script:Steady }
+            $run.Code | Should -Not -Be 0
+            $run.Log | Should -Match "no results for 'gone'"
+            $run.Log | Should -Match 'outside the acceptable limits: slow Rate'
         }
 
         It 'passes when a configuration with no history has no results tonight' {
@@ -355,7 +364,7 @@ Describe 'compare-performance.ps1' {
                 -Current @{ tight = New-Results '1000' } `
                 -History @{ tight = $script:Steady; gone = $script:Steady }
             $run.Code | Should -Not -Be 0
-            $run.Log | Should -Match "No results for 'gone'"
+            $run.Log | Should -Match "no results for 'gone'"
             $run.Log | Should -Match "Drawing 'Rate' \(HigherIsBetter\) from the history alone"
             git -C (Join-Path $run.Folder demo) ls-tree --name-only HEAD |
                 Should -Contain 'perf-graph-gone-Rate-latest.png'

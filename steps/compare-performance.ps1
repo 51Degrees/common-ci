@@ -216,8 +216,10 @@ function Generate-PerformanceResults {
     }
 }
 
-# The figures outside the acceptable limits, which fail the step at the end.
+# The figures outside the acceptable limits, and the configurations whose
+# graphs have stopped updating, which fail the step at the end.
 $outsideLimits = @()
+$stoppedGraphs = @()
 
 # Done first, so that no failure below can leave a broken figure in the files
 # uploaded as history. The figures read here still include them, because a metric
@@ -266,7 +268,6 @@ try {
     $artifactName = "publish_performance_results@$($Branch -replace '[":<>|*?/\\\r\n]', '-')"
     $artifacts = $(gh api -X GET -f per_page=9 -f "name=$artifactName" /repos/$OrgName/$RepoName/actions/artifacts | ConvertFrom-Json).artifacts
 
-    $stoppedGraphs = @()
     foreach ($options in $AllOptions) {
         if (-not $Options.RunPerformance) {
             continue
@@ -339,23 +340,24 @@ try {
         }
     }
 
-    if ($stoppedGraphs) {
-        throw "No results for '$($stoppedGraphs -join "', '")' although earlier runs produced them, so the graphs have stopped updating"
-    }
 } finally {
     # Fails on Windows :(
     # Remove-Item -Recurse -Force $plotTmp
     Write-Host "Please remove '$plotTmp' manually 🙂"
 }
 
-# Last, so that one broken figure, or one outside its limits, costs neither the
-# other graphs nor the push. No release depends on this exit code.
+# Last, so that one broken figure, one outside its limits, or one graph that
+# has stopped, costs neither the other graphs nor the push, and every reason
+# is reported. No release depends on this exit code.
+if ($stoppedGraphs.Count -gt 0) {
+    Write-Host "Failing, because there are no results for '$($stoppedGraphs -join "', '")' although earlier runs produced them, so the graphs have stopped updating"
+}
 if ($outsideLimits.Count -gt 0) {
     Write-Host "Failing, because these figures are outside the acceptable limits: $($outsideLimits -join ', ')"
 }
 if ($droppedFigures.Count -gt 0) {
     Write-Host "Failing, because these figures were dropped: $($droppedFigures -join ', ')"
 }
-if ($outsideLimits.Count -gt 0 -or $droppedFigures.Count -gt 0) {
+if ($stoppedGraphs.Count -gt 0 -or $outsideLimits.Count -gt 0 -or $droppedFigures.Count -gt 0) {
     exit 1
 }
