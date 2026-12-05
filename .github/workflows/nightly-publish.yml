@@ -363,6 +363,11 @@ jobs:
     runs-on: ubuntu-latest
     if: ${{ !inputs.skip-compare-performance && needs.Configure.outputs.runperformance }}
     needs: [Configure, Test]
+    # Nightly Performance writes gh-images too, and each run replaces the
+    # branch, so the two take turns.
+    concurrency:
+      group: compare-performance-${{ inputs.repo-name }}
+      cancel-in-progress: false
     outputs:
       outcome: ${{ steps.compare.outcome }}
     steps:
