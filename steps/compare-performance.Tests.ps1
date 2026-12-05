@@ -235,7 +235,7 @@ Describe 'compare-performance.ps1' {
         It 'fails when a configuration with history has no results tonight' {
             $run = Invoke-Step -Missing 'gone' -Current @{ tight = New-Results '1000' } `
                 -History @{ tight = $script:Steady; gone = $script:Steady }
-            $run.Code | Should -Not -Be 0
+            $run.Code | Should -Be 1
             $run.Log | Should -Match "no results for 'gone'"
         }
 
@@ -243,7 +243,7 @@ Describe 'compare-performance.ps1' {
             $ten = @($script:Steady) + @(New-Results '1000')
             $run = Invoke-Step -Missing 'gone' -Current @{ slow = New-Results '10' } `
                 -History @{ slow = $ten; gone = $script:Steady }
-            $run.Code | Should -Not -Be 0
+            $run.Code | Should -Be 1
             $run.Log | Should -Match "no results for 'gone'"
             $run.Log | Should -Match 'outside the acceptable limits: slow Rate'
         }
@@ -363,7 +363,7 @@ Describe 'compare-performance.ps1' {
             $run = Invoke-Step -Publish -Missing 'gone' `
                 -Current @{ tight = New-Results '1000' } `
                 -History @{ tight = $script:Steady; gone = $script:Steady }
-            $run.Code | Should -Not -Be 0
+            $run.Code | Should -Be 1
             $run.Log | Should -Match "no results for 'gone'"
             $run.Log | Should -Match "Drawing 'Rate' \(HigherIsBetter\) from the history alone"
             git -C (Join-Path $run.Folder demo) ls-tree --name-only HEAD |
