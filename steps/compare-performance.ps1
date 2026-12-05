@@ -210,10 +210,16 @@ function Generate-PerformanceResults {
         if ($Values.Count -lt 10) {
             Write-Warning "There are only '$($Values.Count - 1)' historic results, so this will not be considered a failure"
         } else {
-            exit 1
+            # Failed at the end, so the other graphs and the push still happen.
+            $script:outsideLimits += "$Name $MetricName"
         }
     }
 }
+
+# The figures outside the acceptable limits, and the configurations whose
+# graphs have stopped updating, which fail the step at the end.
+$outsideLimits = @()
+$stoppedGraphs = @()
 
 # Done first, so that no failure below can leave a broken figure in the files
 # uploaded as history. The figures read here still include them, because a metric
@@ -262,7 +268,6 @@ try {
     $artifactName = "publish_performance_results@$($Branch -replace '[":<>|*?/\\\r\n]', '-')"
     $artifacts = $(gh api -X GET -f per_page=9 -f "name=$artifactName" /repos/$OrgName/$RepoName/actions/artifacts | ConvertFrom-Json).artifacts
 
-    $stoppedGraphs = @()
     foreach ($options in $AllOptions) {
         if (-not $Options.RunPerformance) {
             continue
@@ -274,8 +279,22 @@ try {
         if (!(Test-Path $currentResultsPath)) {
             # Earlier results mean this configuration's graph has stopped updating.
             # Without any, the configuration has no graph to keep up to date.
-            if ($artifacts | Where-Object { Get-Artifact-Result -Artifact $_ -Name $options.Name }) {
+            [System.Collections.ArrayList]$history = @()
+            $artifacts | Sort-Object -Property created_at | ForEach-Object {if ($result = Get-Artifact-Result -Artifact $_ -Name $options.Name) {[void]$history.Add($result)}}
+            if ($history.Count -gt 0) {
                 $stoppedGraphs += $options.Name
+                # The images branch holds only what is drawn tonight, so the
+                # graph is drawn from the history alone, rather than leaving the
+                # documentation with a missing image.
+                $higherIsBetterHistory = $history.Where({$null -ne $_.HigherIsBetter})
+                # The metrics of the latest run, as tonight would have drawn,
+                # so the graph of a metric since removed does not come back.
+                $metrics = @($higherIsBetterHistory | Select-Object -Last 1 | ForEach-Object { $_.HigherIsBetter.Keys })
+                foreach ($metric in $metrics) {
+                    Write-Host "Drawing '$metric' (HigherIsBetter) from the history alone"
+                    $figures = Get-UsableFigures -Results $higherIsBetterHistory -Section HigherIsBetter -Metric $metric
+                    Generate-PerformanceResults -Name $options.Name -MetricName $metric -Dates $figures.Dates -Values $figures.Values -NoCurrentFigure -HigherIsBetter
+                }
             }
             Write-Output "::warning::The file '$currentResultsPath' did not exist, so '$($options.Name)' was not compared"
             continue
@@ -321,18 +340,24 @@ try {
         }
     }
 
-    if ($stoppedGraphs) {
-        throw "No results for '$($stoppedGraphs -join "', '")' although earlier runs produced them, so the graphs have stopped updating"
-    }
 } finally {
     # Fails on Windows :(
     # Remove-Item -Recurse -Force $plotTmp
     Write-Host "Please remove '$plotTmp' manually 🙂"
 }
 
-# Last, so that one broken figure costs neither the other graphs nor the push.
-# No release depends on this exit code.
+# Last, so that one broken figure, one outside its limits, or one graph that
+# has stopped, costs neither the other graphs nor the push, and every reason
+# is reported. No release depends on this exit code.
+if ($stoppedGraphs.Count -gt 0) {
+    Write-Host "Failing, because there are no results for '$($stoppedGraphs -join "', '")' although earlier runs produced them, so the graphs have stopped updating"
+}
+if ($outsideLimits.Count -gt 0) {
+    Write-Host "Failing, because these figures are outside the acceptable limits: $($outsideLimits -join ', ')"
+}
 if ($droppedFigures.Count -gt 0) {
     Write-Host "Failing, because these figures were dropped: $($droppedFigures -join ', ')"
+}
+if ($stoppedGraphs.Count -gt 0 -or $outsideLimits.Count -gt 0 -or $droppedFigures.Count -gt 0) {
     exit 1
 }
