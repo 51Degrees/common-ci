@@ -218,8 +218,8 @@ jobs:
           version: ${{ matrix.options.LanguageVersion }}
 
       # The assets come from the one copy common-ci's Nightly Shared Assets
-      # workflow downloads each day, made by the branch of common-ci this run
-      # uses. Only an entry that tests the package has the common-ci checkout
+      # workflow on main downloads each day, whichever branch of common-ci this
+      # run uses. Only an entry that tests the package has the common-ci checkout
       # the action runs from, and only it reads the assets.
       - name: Restore the shared assets
         if: ${{ inputs.cache-assets && matrix.options.packagerequirement }}
@@ -227,7 +227,6 @@ jobs:
         with:
           encryption-key: ${{ secrets.CACHE_ENCRYPTION_KEY }}
           github-token: ${{ secrets.CI_ACCESS_TOKEN }}
-          common-ci-branch: ${{ inputs.common-ci-ref || 'main' }}
 
       # The CI secrets the repository's own build and test scripts read, as
       # its ci/ci-secrets.psd1 lists them on the branch this job builds.

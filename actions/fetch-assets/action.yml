@@ -33,10 +33,6 @@ inputs:
     description: A token that reads common-ci's workflow runs and artifacts.
     required: false
     default: ${{ github.token }}
-  common-ci-branch:
-    description: The branch of common-ci whose Nightly Shared Assets runs make the copy.
-    required: false
-    default: main
 outputs:
   run-id:
     description: >-
@@ -73,10 +69,9 @@ runs:
       shell: pwsh
       env:
         GH_TOKEN: ${{ inputs.github-token }}
-        _51DEGREES_BRANCH: ${{ inputs.common-ci-branch }}
       run: |
         $ErrorActionPreference = 'Stop'
-        $id = & "${{ github.action_path }}/../../steps/find-shared-assets.ps1" -Branch $env:_51DEGREES_BRANCH
+        $id = & "${{ github.action_path }}/../../steps/find-shared-assets.ps1"
         "run-id=$id" >> $env:GITHUB_OUTPUT
 
     - name: Download the shared assets

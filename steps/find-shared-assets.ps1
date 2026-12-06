@@ -6,10 +6,12 @@
 .DESCRIPTION
     The Nightly Shared Assets workflow publishes the shared copy once a day.
     The run used is the newest successful run of that workflow in common-ci,
-    on the given branch, started by its schedule or by hand, that started
-    less than MaxAgeHours ago and whose artifact has not expired. A run
-    started any other way, such as by a pull request, never counts, so the
-    copy every repository uses is made only by common-ci's own code.
+    on main, started by its schedule or by hand, that started less than
+    MaxAgeHours ago and whose artifact has not expired. A run started any
+    other way, such as by a pull request, never counts, so the copy every
+    repository uses is made only by common-ci's own code. A run on another
+    branch of common-ci never counts either, because there is one copy, the
+    one main makes, and a run that uses a branch's scripts restores it too.
 
     When there is no such run but one is queued or running, the script waits
     for it, because the nightlies of the repositories start soon after the
@@ -20,12 +22,8 @@
     a server error (HTTP 5xx) now and then, and the next one usually works,
     so such a request is made again, up to ApiAttempts times in all. Any
     other failure ends the script at once.
-
-.PARAMETER Branch
-    The branch of common-ci whose runs make the copy. Defaults to main.
 #>
 param (
-    [string]$Branch = 'main',
     [string]$Repository = '51Degrees/common-ci',
     [int]$MaxAgeHours = 48,
     [int]$WaitMinutes = 30,
@@ -37,6 +35,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 $Workflow = 'nightly-shared-assets.yml'
+$Branch = 'main'
 $Artifact = 'shared-assets'
 $Events = @('schedule', 'workflow_dispatch')
 $Pending = @('queued', 'in_progress', 'waiting', 'pending', 'requested')
@@ -80,7 +79,7 @@ function Get-Started ($Run) {
     [DateTimeOffset]::Parse($value, [Globalization.CultureInfo]::InvariantCulture)
 }
 
-# The runs of the workflow on the branch that may hold a copy, newest first.
+# The runs of the workflow on main that may hold a copy, newest first.
 function Get-Runs {
     $query = "branch=$([uri]::EscapeDataString($Branch))&per_page=20&exclude_pull_requests=true"
     $runs = Invoke-GitHubApi "repos/$Repository/actions/workflows/$Workflow/runs?$query" | ConvertFrom-Json
@@ -110,7 +109,7 @@ while ($true) {
     }
     $making = @($runs | Where-Object { $_.status -cin $Pending })
     if ($making.Count -eq 0) {
-        throw "There is no copy of the shared assets less than $MaxAgeHours hours old from common-ci's Nightly Shared Assets workflow on its $Branch branch, and no run of it is making one. A run never downloads a copy of its own. Run that workflow with 'gh workflow run $Workflow -R $Repository --ref $Branch', or from https://github.com/$Repository/actions/workflows/$Workflow, then run this again."
+        throw "There is no copy of the shared assets less than $MaxAgeHours hours old from common-ci's Nightly Shared Assets workflow on $Branch, and no run of it is making one. A run never downloads a copy of its own. Run that workflow with 'gh workflow run $Workflow -R $Repository --ref $Branch', or from https://github.com/$Repository/actions/workflows/$Workflow, then run this again."
     }
     if ([DateTimeOffset]::UtcNow -ge $deadline) {
         throw "There is no copy of the shared assets less than $MaxAgeHours hours old, and run $($making[0].id) of common-ci's Nightly Shared Assets workflow, which makes one, is still $($making[0].status) after $WaitMinutes minutes: $($making[0].html_url). A run never downloads a copy of its own, so run this again once that run has finished."
