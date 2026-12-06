@@ -10,7 +10,10 @@
 BeforeAll {
     $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
     $script:Ci = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'ci-secrets.psd1')
-    $script:CiNames = @($script:Ci.Every) + @($script:Ci.Publish) + @($script:Ci.Sign) + @($script:Ci.Data) + @($script:Ci.Cache)
+    # Publish and Sign list their names by language.
+    $script:AllPublish = @($script:Ci.Publish.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+    $script:AllSign = @($script:Ci.Sign.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+    $script:CiNames = @($script:Ci.Every) + $script:AllPublish + $script:AllSign + @($script:Ci.Data) + @($script:Ci.Cache)
     $script:Self = [IO.Path]::GetRelativePath($script:Root, $PSCommandPath) -replace '\\', '/'
 
     # The tracked text files, as paths relative to the root.
@@ -164,18 +167,18 @@ Describe 'A script reads a publishing or signing secret only where it publishes 
     }
 
     It 'reads a publishing name only in a script that publishes a package' {
-        Get-Readers $script:Ci.Publish | Where-Object { $_ -notlike '*/publish-package*.ps1' } | Should -BeNullOrEmpty
+        Get-Readers $script:AllPublish | Where-Object { $_ -notlike '*/publish-package*.ps1' } | Should -BeNullOrEmpty
     }
 
     It 'reads a signing name only in a script that builds a package' {
-        Get-Readers $script:Ci.Sign | Where-Object { $_ -notlike '*/build-package*.ps1' } | Should -BeNullOrEmpty
+        Get-Readers $script:AllSign | Where-Object { $_ -notlike '*/build-package*.ps1' } | Should -BeNullOrEmpty
     }
 
     It 'publishes a package with publishing secrets alone' {
         $publishers = @($script:Reads.Keys | Where-Object { $_ -like '*/publish-package*.ps1' -and $script:Reads[$_].Count -gt 0 })
         $publishers.Count | Should -BeGreaterThan 0
         foreach ($path in $publishers) {
-            $script:Reads[$path] | Where-Object { $_ -cnotin $script:Ci.Publish } |
+            $script:Reads[$path] | Where-Object { $_ -cnotin $script:AllPublish } |
                 Should -BeNullOrEmpty -Because "$path publishes"
         }
     }
@@ -184,9 +187,36 @@ Describe 'A script reads a publishing or signing secret only where it publishes 
         $signers = @($script:Reads.Keys | Where-Object { $_ -like '*/build-package*.ps1' -and $script:Reads[$_].Count -gt 0 })
         $signers.Count | Should -BeGreaterThan 0
         foreach ($path in $signers) {
-            $script:Reads[$path] | Where-Object { $_ -cnotin $script:Ci.Sign } |
+            $script:Reads[$path] | Where-Object { $_ -cnotin $script:AllSign } |
                 Should -BeNullOrEmpty -Because "$path signs what it builds"
         }
+    }
+}
+
+Describe 'A language''s scripts read only its own publishing and signing secrets' {
+
+    BeforeAll {
+        $script:Ci = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'ci-secrets.psd1')
+        $script:Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+        $all = @($script:Ci.Publish.Values) + @($script:Ci.Sign.Values) | ForEach-Object { $_ } | Sort-Object -Unique
+        $script:Named = '\b(' + (($all | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')\b'
+    }
+
+    # The scripts in a language's folder that publish or build its packages
+    # read only the names ci-secrets.psd1 gives that language, so a job of
+    # that language that takes only its own names has all it needs.
+    It 'reads in <_>/ only what ci-secrets.psd1 gives <_>' -ForEach @('cxx', 'dotnet', 'go', 'java', 'node', 'php', 'python') {
+        $own = @($script:Ci.Publish[$_]) + @($script:Ci.Sign[$_]) | Where-Object { $_ }
+        $folder = Join-Path $script:Root $_
+        $read = foreach ($file in Get-ChildItem -LiteralPath $folder -Filter '*.ps1' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -notlike '*.Tests.ps1' }) {
+            # An empty file reads nothing.
+            $text = Get-Content -Raw -LiteralPath $file.FullName
+            if (-not $text) { continue }
+            [regex]::Matches($text, $script:Named) |
+                ForEach-Object { "$($file.Name): $($_.Value)" }
+        }
+        @($read | Where-Object { ($_ -split ': ', 2)[1] -cnotin $own } | Sort-Object -Unique) | Should -BeNullOrEmpty
     }
 }
 
