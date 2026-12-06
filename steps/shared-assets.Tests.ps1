@@ -365,12 +365,11 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
         }
     }
 
-    It 'finds the run on the branch it is given, with the token it is given' {
+    It 'finds the run main made, with the token it is given' {
         $find = $script:Steps['Find the shared assets']
         $find | Should -Match 'GH_TOKEN: \$\{\{ inputs\.github-token \}\}'
-        $find | Should -Match '_51DEGREES_BRANCH: \$\{\{ inputs\.common-ci-branch \}\}'
-        $find | Should -Match 'find-shared-assets\.ps1" -Branch \$env:_51DEGREES_BRANCH'
-        $script:Action | Should -Match "(?m)^  common-ci-branch:(\r?\n    .*)*\r?\n    default: main\s*$"
+        $find | Should -Match 'find-shared-assets\.ps1"\r?\n'
+        $script:Action | Should -Not -Match 'common-ci-branch|_51DEGREES_BRANCH'
     }
 
     It 'downloads the artifact of that run from common-ci' {
