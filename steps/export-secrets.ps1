@@ -15,8 +15,11 @@
     A secret that only CI uses has no prefix, and its name says what it does.
     These names are listed in ci-secrets.psd1, by the jobs that take them, so
     that a job receives only what it uses. The names under Every go to every
-    job, those under Publish only to a job that publishes, and those under Sign
-    only to a job that signs. The names under Data are never exported, because
+    job. Those under Publish go only to a job that publishes, and those under
+    Sign only to a job that signs, and each of the two lists its names by
+    language, so a job takes only those of the repository's language. A job
+    given no language takes every language's names, with a warning, so a
+    repository whose ci/options.json names no language still publishes. The names under Data are never exported, because
     the steps that download the data files set _51DEGREES_LICENSE_KEY from
     them. Nor are the names under Cache, which only the steps that encrypt and
     decrypt the shared copy of the assets take.
@@ -40,6 +43,9 @@
 
 .PARAMETER Sign
     The job signs, so it takes the names under Sign.
+.PARAMETER Language
+    The language of the calling repository, as its ci/options.json names it,
+    which chooses the names under Publish and Sign the job takes.
 
 .PARAMETER CallerList
     The calling repository's own list of the CI secrets its build and test
@@ -57,18 +63,45 @@ param(
     [Parameter(Mandatory)][string]$Vars,
     [switch]$Publish,
     [switch]$Sign,
-    [string]$CallerList
+    [string]$CallerList,
+    [string]$Language
 )
 $ErrorActionPreference = "Stop"
 
 $prefix = '_51DEGREES_'
 $ci = Import-PowerShellDataFile -Path (Join-Path $PSScriptRoot 'ci-secrets.psd1')
+# Every name a class lists, whatever the language.
+$allPublish = @($ci.Publish.Values | ForEach-Object { $_ })
+$allSign = @($ci.Sign.Values | ForEach-Object { $_ })
+# The names a class gives this job: those of its language, every language's
+# when it was given none, and none for a language the class does not list.
+function Get-ForLanguage ([hashtable]$Class, [string[]]$All) {
+    if (-not $Language) {
+        return $All
+    }
+    return @($Class[$Language.ToLowerInvariant()] | Where-Object { $_ })
+}
+$publishNames = Get-ForLanguage $ci.Publish $allPublish
+$signNames = Get-ForLanguage $ci.Sign $allSign
+if (-not $Language -and ($Publish -or $Sign)) {
+    Write-Host ("::warning title=No language::No language was given, so this job " +
+        "takes every language's publishing and signing names. Name the language " +
+        "in ci/options.json so it takes only its own.")
+}
+# The languages that publish and sign with none of these names. Any other
+# language that no class lists is likely misspelt, and would take none.
+$withoutNames = @('cxx', 'go', 'php', 'rust')
+if ($Language -and ($Publish -or $Sign) -and
+    $Language.ToLowerInvariant() -cnotin @($ci.Publish.Keys) + @($ci.Sign.Keys) + $withoutNames) {
+    Write-Host ("::warning title=Unknown language::No publishing or signing names " +
+        "are listed for the language '$Language', so this job takes none.")
+}
 
 # The names the calling repository lists for its own scripts.
 $caller = @()
 if ($CallerList -and (Test-Path -LiteralPath $CallerList -PathType Leaf)) {
     $caller = @((Import-PowerShellDataFile -LiteralPath $CallerList).Scripts | Where-Object { $_ })
-    $own = @($ci.Values | ForEach-Object { $_ })
+    $own = @($ci.Every) + $allPublish + $allSign + @($ci.Data) + @($ci.Cache)
     $refused = @($caller | Where-Object {
         $_ -cnotmatch '^[A-Z][A-Z0-9_]*$' -or $_.StartsWith($prefix, [StringComparison]::Ordinal) -or $_ -cin $own
     })
@@ -80,14 +113,15 @@ if ($CallerList -and (Test-Path -LiteralPath $CallerList -PathType Leaf)) {
 # Whether this step knows a name at all.
 function Test-Known ([string]$Name) {
     return $Name.StartsWith($prefix, [StringComparison]::Ordinal) -or
-        $Name -cin $ci.Every -or $Name -cin $ci.Publish -or $Name -cin $ci.Sign -or
+        $Name -cin $ci.Every -or $Name -cin $allPublish -or $Name -cin $allSign -or
         $Name -cin $caller
 }
 
 # Whether this job takes a name it knows.
 function Test-Taken ([string]$Name) {
-    if ($Name -cin $ci.Publish) { return [bool]$Publish }
-    if ($Name -cin $ci.Sign) { return [bool]$Sign }
+    if ($Name -cin $allPublish -or $Name -cin $allSign) {
+        return ($Publish -and $Name -cin $publishNames) -or ($Sign -and $Name -cin $signNames)
+    }
     return $true
 }
 

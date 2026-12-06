@@ -59,6 +59,7 @@ jobs:
   Configure:
     runs-on: ubuntu-latest
     outputs:
+      language: ${{ steps.configure.outputs.language }}
       options: ${{ steps.configure.outputs.options }}
       prebuildoptions: ${{ steps.configure.outputs.prebuildoptions }}
       runperformance: ${{ steps.configure.outputs.runperformance }}
@@ -185,7 +186,7 @@ jobs:
         env:
           _51DEGREES_SECRETS: ${{ toJSON(secrets) }}
           _51DEGREES_VARS: ${{ toJSON(vars) }}
-        run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -Sign
+        run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -Sign -Language '${{ needs.Configure.outputs.language }}'
 
       - name: Build
         env:

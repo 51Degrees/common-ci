@@ -34,10 +34,14 @@ BeforeAll {
         LICENSE_KEY_V4TAC_IPIV4ENTERPRISE = 'value-data-license-1c3d'
     }
     $script:Json = $script:Given | ConvertTo-Json -Compress
-    $script:Listed = @($script:Ci.Every) + @($script:Ci.Publish) + @($script:Ci.Sign)
+    # Every language's names under Publish and Sign, as a job given no
+    # language takes them.
+    $script:AllPublish = @($script:Ci.Publish.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+    $script:AllSign = @($script:Ci.Sign.Values | ForEach-Object { $_ } | Sort-Object -Unique)
+    $script:Listed = @($script:Ci.Every) + $script:AllPublish + $script:AllSign
     $script:Exported = @($script:Given.Keys | Where-Object { $_ -clike '_51DEGREES_*' -or $_ -cin $script:Listed })
-    $script:Publishing = @($script:Exported | Where-Object { $_ -cin $script:Ci.Publish })
-    $script:Signing = @($script:Exported | Where-Object { $_ -cin $script:Ci.Sign })
+    $script:Publishing = @($script:Exported | Where-Object { $_ -cin $script:AllPublish })
+    $script:Signing = @($script:Exported | Where-Object { $_ -cin $script:AllSign })
     $script:Unclassed = @($script:Exported | Where-Object { $_ -cnotin $script:Publishing -and $_ -cnotin $script:Signing })
 
     # Stand-in variables, none a real address.
@@ -73,8 +77,9 @@ BeforeAll {
     # when none are given, as a job that publishes and signs unless told
     # otherwise. Every stream, so that the output check sees all the step
     # writes.
-    function Invoke-Step ([string]$Json, [string]$Vars = '{}', [bool]$Publish = $true, [bool]$Sign = $true) {
-        return (& $script:Step -Secrets $Json -Vars $Vars -Publish:$Publish -Sign:$Sign *>&1 | Out-String)
+    function Invoke-Step ([string]$Json, [string]$Vars = '{}', [bool]$Publish = $true, [bool]$Sign = $true,
+            [string]$Language = '') {
+        return (& $script:Step -Secrets $Json -Vars $Vars -Publish:$Publish -Sign:$Sign -Language $Language *>&1 | Out-String)
     }
 
     # The steps of a workflow or action file as a list of texts. A step
@@ -225,6 +230,51 @@ Describe 'export-secrets.ps1' {
         It 'exports both with both switches' {
             Invoke-Step -Json $script:Json -Publish $true -Sign $true | Out-Null
             Get-Left | Should -Be @($script:Exported | Sort-Object)
+        }
+
+        It 'warns that a job given no language takes every language''s names' {
+            $output = Invoke-Step -Json $script:Json -Publish $true -Sign $false
+            $output | Should -Match '::warning title=No language::'
+        }
+
+        It 'exports only <Language>''s names, publishing and signing, to a job of that language' -ForEach @(
+            @{ Language = 'dotnet' }
+            @{ Language = 'java' }
+            @{ Language = 'node' }
+            @{ Language = 'python' }
+        ) {
+            $output = Invoke-Step -Json $script:Json -Publish $true -Sign $true -Language $Language
+            $own = @($script:Ci.Publish[$Language]) + @($script:Ci.Sign[$Language])
+            Get-Left | Should -Be @($script:Unclassed + @($script:Exported | Where-Object { $_ -cin $own }) | Sort-Object -Unique)
+            $output | Should -Not -Match '::warning title=No language::'
+        }
+
+        It 'exports no publishing or signing name to a job of a language that has none, such as <Language>' -ForEach @(
+            @{ Language = 'go' }
+            @{ Language = 'php' }
+            @{ Language = 'cxx' }
+            @{ Language = 'rust' }
+        ) {
+            $output = Invoke-Step -Json $script:Json -Publish $true -Sign $true -Language $Language
+            Get-Left | Should -Be @($script:Unclassed | Sort-Object)
+            $output | Should -Not -Match '::warning title=Unknown language::'
+        }
+
+        It 'warns that a language no class lists takes no names' {
+            $output = Invoke-Step -Json $script:Json -Publish $true -Sign $true -Language 'pyhton'
+            Get-Left | Should -Be @($script:Unclassed | Sort-Object)
+            $output | Should -Match "::warning title=Unknown language::.*'pyhton'"
+        }
+
+        It 'exports dotnet''s signing names and none of its publishing names to a dotnet job that only signs' {
+            Invoke-Step -Json $script:Json -Publish $false -Sign $true -Language 'dotnet' | Out-Null
+            Get-Left | Should -Be @($script:Unclassed + @($script:Exported | Where-Object { $_ -cin $script:Ci.Sign.dotnet }) | Sort-Object -Unique)
+            Get-Left | Should -Not -Contain 'NUGET_API_KEY'
+        }
+
+        It 'takes the language whatever its case' {
+            Invoke-Step -Json $script:Json -Publish $true -Sign $false -Language 'Node' | Out-Null
+            Get-Left | Should -Be @($script:Unclassed + 'NPM_AUTH_TOKEN' | Sort-Object)
         }
 
         It 'never exports a name listed under Data, with -Publish:<Publish> -Sign:<Sign>' -ForEach @(
@@ -516,18 +566,25 @@ Describe 'ci-secrets.psd1' {
         @($script:Lists.Every) | Should -Be @('CI_ACCESS_TOKEN')
     }
 
-    It 'holds exactly the publishing secrets under Publish' {
-        @($script:Lists.Publish | Sort-Object) | Should -Be @(
-            'MAVEN_SETTINGS', 'NPM_AUTH_TOKEN', 'NUGET_API_KEY', 'PUBLISH_ACCESS_TOKEN', 'PYPI_TOKEN')
+    It 'holds exactly each language''s publishing secrets under Publish' {
+        @($script:Lists.Publish.Keys | Sort-Object) | Should -Be @('dotnet', 'java', 'node', 'python')
+        @($script:Lists.Publish.dotnet | Sort-Object) | Should -Be @('NUGET_API_KEY', 'PUBLISH_ACCESS_TOKEN')
+        @($script:Lists.Publish.java) | Should -Be @('MAVEN_SETTINGS')
+        @($script:Lists.Publish.node) | Should -Be @('NPM_AUTH_TOKEN')
+        @($script:Lists.Publish.python) | Should -Be @('PYPI_TOKEN')
     }
 
-    It 'holds exactly the signing secrets under Sign' {
-        @($script:Lists.Sign | Sort-Object) | Should -Be @(
+    It 'holds exactly each language''s signing secrets under Sign' {
+        @($script:Lists.Sign.Keys | Sort-Object) | Should -Be @('dotnet', 'java')
+        @($script:Lists.Sign.dotnet | Sort-Object) | Should -Be @(
+            'CODE_SIGNING_KEY_VAULT_CERTIFICATE_NAME', 'CODE_SIGNING_KEY_VAULT_CLIENT_ID',
+            'CODE_SIGNING_KEY_VAULT_CLIENT_SECRET', 'CODE_SIGNING_KEY_VAULT_TENANT_ID',
+            'CODE_SIGNING_KEY_VAULT_URL', 'STRONG_NAME_KEY_BASE64')
+        @($script:Lists.Sign.java | Sort-Object) | Should -Be @(
             'CODE_SIGNING_KEY_VAULT_CERTIFICATE_DATA', 'CODE_SIGNING_KEY_VAULT_CERTIFICATE_NAME',
             'CODE_SIGNING_KEY_VAULT_CLIENT_ID', 'CODE_SIGNING_KEY_VAULT_CLIENT_SECRET',
             'CODE_SIGNING_KEY_VAULT_NAME', 'CODE_SIGNING_KEY_VAULT_TENANT_ID',
-            'CODE_SIGNING_KEY_VAULT_URL', 'JAVA_GPG_KEY_PASSPHRASE', 'JAVA_KEY_PGP_FILE',
-            'STRONG_NAME_KEY_BASE64')
+            'CODE_SIGNING_KEY_VAULT_URL', 'JAVA_GPG_KEY_PASSPHRASE', 'JAVA_KEY_PGP_FILE')
     }
 
     It 'holds exactly the data file license under Data' {

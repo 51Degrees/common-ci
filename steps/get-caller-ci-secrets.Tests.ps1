@@ -203,7 +203,7 @@ Describe 'get-caller-ci-secrets.ps1' {
         }
 
         It 'saves a publishing, signing or _51DEGREES_ name as listed, and the export step refuses it' {
-            foreach ($name in $script:Ci.Publish[0], $script:Ci.Sign[0], '_51DEGREES_EXAMPLE_KEY') {
+            foreach ($name in $script:Ci.Publish.node[0], $script:Ci.Sign.dotnet[0], '_51DEGREES_EXAMPLE_KEY') {
                 Set-Repository -Content (New-List $name)
                 { Invoke-Step } | Should -Not -Throw
                 (Import-PowerShellDataFile -LiteralPath $script:Saved).Scripts | Should -Be @($name)
