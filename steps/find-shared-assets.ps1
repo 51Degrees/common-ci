@@ -16,7 +16,10 @@
     schedule. Otherwise it fails naming the workflow to run. It never
     downloads the assets itself, because that would be a second copy.
 
-    It reads GitHub with the token in GH_TOKEN.
+    It reads GitHub with the token in GH_TOKEN. GitHub answers a request with
+    a server error (HTTP 5xx) now and then, and the next one usually works,
+    so such a request is made again, up to ApiAttempts times in all. Any
+    other failure ends the script at once.
 
 .PARAMETER Branch
     The branch of common-ci whose runs make the copy. Defaults to main.
@@ -26,7 +29,9 @@ param (
     [string]$Repository = '51Degrees/common-ci',
     [int]$MaxAgeHours = 48,
     [int]$WaitMinutes = 30,
-    [int]$PollSeconds = 120
+    [int]$PollSeconds = 120,
+    [int]$ApiAttempts = 4,
+    [int]$ApiRetrySeconds = 15
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
@@ -35,6 +40,36 @@ $Workflow = 'nightly-shared-assets.yml'
 $Artifact = 'shared-assets'
 $Events = @('schedule', 'workflow_dispatch')
 $Pending = @('queued', 'in_progress', 'waiting', 'pending', 'requested')
+
+# The answer gh api gives for a path. A server error is asked again after a
+# pause that grows with each attempt. gh writes the error to its error
+# stream, which is read here rather than stopping the script. It is 'gh:
+# Server Error (HTTP 502)' when GitHub answers in JSON, and 'gh: HTTP 502'
+# when it does not.
+function Invoke-GitHubApi ([string]$Path) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    for ($attempt = 1; ; $attempt++) {
+        $global:LASTEXITCODE = 0
+        try {
+            $output = @(gh api $Path 2>&1)
+            $errors = @($output | Where-Object { $_ -is [Management.Automation.ErrorRecord] })
+            if ($LASTEXITCODE -eq 0) {
+                return ($output | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] }) -join "`n"
+            }
+            $message = ($errors | ForEach-Object { "$_" }) -join ' '
+            if (-not $message) {
+                $message = "gh api $Path ended with exit code $LASTEXITCODE."
+            }
+        } catch {
+            $message = $_.Exception.Message
+        }
+        if ($message -notmatch '\bHTTP 5\d\d\b' -or $attempt -ge $ApiAttempts) {
+            throw $message
+        }
+        Write-Host "GitHub answered $Path with a server error, so it is asked again ($attempt of $ApiAttempts): $message"
+        Start-Sleep -Seconds ($ApiRetrySeconds * $attempt)
+    }
+}
 
 # ConvertFrom-Json reads the times as UTC dates, and a test may give text.
 function Get-Started ($Run) {
@@ -48,7 +83,7 @@ function Get-Started ($Run) {
 # The runs of the workflow on the branch that may hold a copy, newest first.
 function Get-Runs {
     $query = "branch=$([uri]::EscapeDataString($Branch))&per_page=20&exclude_pull_requests=true"
-    $runs = gh api "repos/$Repository/actions/workflows/$Workflow/runs?$query" | ConvertFrom-Json
+    $runs = Invoke-GitHubApi "repos/$Repository/actions/workflows/$Workflow/runs?$query" | ConvertFrom-Json
     @($runs.workflow_runs | Where-Object {
         $_.event -cin $Events -and $_.head_repository.full_name -eq $Repository
     } | Sort-Object { Get-Started $_ } -Descending)
@@ -59,7 +94,7 @@ function Test-Recent ($Run) {
 }
 
 function Test-Artifact ($Run) {
-    $artifacts = gh api "repos/$Repository/actions/runs/$($Run.id)/artifacts?name=$Artifact" | ConvertFrom-Json
+    $artifacts = Invoke-GitHubApi "repos/$Repository/actions/runs/$($Run.id)/artifacts?name=$Artifact" | ConvertFrom-Json
     @($artifacts.artifacts | Where-Object { $_.name -ceq $Artifact -and -not $_.expired }).Count -gt 0
 }
 
