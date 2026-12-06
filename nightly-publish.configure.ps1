@@ -51,6 +51,10 @@ Write-Output "::endgroup::"
 
 Write-Output "::group::Get Options"
 $AllOptions = Get-Content $RepoName/ci/options.json | ConvertFrom-Json
+# The repository's language, which chooses the publishing and signing secrets
+# its jobs take.
+$Language = ./steps/options-language.ps1 -Options $AllOptions
+Write-Output language=$Language | Out-File $GitHubOutput -Append
 $Options = @(./steps/performance-options.ps1 -Options $AllOptions -Performance $Performance)
 Write-Output $Options
 
