@@ -19,6 +19,15 @@ Write-Host "::group::Clone $RepoName"
 ./steps/clone-repo.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch
 Write-Host "::endgroup::"
 
+Write-Host "::group::Check the pre-built package files arrived"
+# Each platform's files are built once, in its own Pre Build job, and all of
+# them must be here before a package that bundles every platform is built. On a
+# run that publishes, a missing one stops the build rather than ship, or hold
+# back, an incomplete package; on a run that publishes nothing it is a warning.
+$AllOptions = Get-Content "$RepoName/ci/options.json" | ConvertFrom-Json
+./steps/check-package-artifacts.ps1 -Options $AllOptions -ArtifactsPath package-files -Publish (-not $DryRun)
+Write-Host "::endgroup::"
+
 Write-Host "::group::Build Package"
 ./steps/run-script.ps1 ./$RepoName/ci/build-package.ps1 $Options
 Write-Host "::endgroup::"
