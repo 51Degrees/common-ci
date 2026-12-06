@@ -1,7 +1,8 @@
 # Runs the performance tests on a branch, rc by default, every night, with the
-# scripts and jobs of Nightly Publish, and draws the graphs. Only the entries
-# Nightly Publish tests that also run the performance tests are built and
-# tested, and nothing is published. The graphs keep the names Nightly Publish gives them
+# scripts and jobs of Nightly Publish, and draws the graphs. Every entry that
+# builds a package is built, because the packages need them all, and only the
+# entries that run the performance tests are tested. Nothing is published.
+# The graphs keep the names Nightly Publish gives them
 # and go to gh-images for rc, because the documentation's nightly
 # benchmarks page reads them from there. Each run's figures are kept as the
 # artifact publish_performance_results@<branch>, which later runs, and the
@@ -59,6 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       options: ${{ steps.configure.outputs.options }}
+      prebuildoptions: ${{ steps.configure.outputs.prebuildoptions }}
       runperformance: ${{ steps.configure.outputs.runperformance }}
       version: ${{ steps.configure.outputs.version }}
     steps:
@@ -92,7 +94,9 @@ jobs:
     if: ${{ needs.Configure.outputs.runperformance }}
     strategy:
       matrix:
-        options: ${{ fromJSON(needs.configure.outputs.options ) }}
+        # Every entry that builds a package, since the Build job packs them
+        # all, though only the performance entries are tested.
+        options: ${{ fromJSON(needs.configure.outputs.prebuildoptions ) }}
     name: Pre Build - ${{ matrix.options.name }}
     runs-on: ${{ matrix.options.image }}
     steps:

@@ -50,33 +50,23 @@ Write-Output "update_required=$($LASTEXITCODE -eq 0 ? 'true' : 'false')" | Out-F
 Write-Output "::endgroup::"
 
 Write-Output "::group::Get Options"
-$Options = Get-Content $RepoName/ci/options.json | ConvertFrom-Json
-$Options = @(./steps/performance-options.ps1 -Options $Options -Performance $Performance)
+$AllOptions = Get-Content $RepoName/ci/options.json | ConvertFrom-Json
+$Options = @(./steps/performance-options.ps1 -Options $AllOptions -Performance $Performance)
 Write-Output $Options
 
-$RequiredOptions = @()
-$RunPerformance = $false
-foreach ($element in $Options) {
-  if ($element.PackageRequirement) {
-    $element | Add-Member -Name "Version" -Value $Version -MemberType NoteProperty
-    $RequiredOptions += $element
-    if ($element.RunPerformance) {
-      $RunPerformance = $true
-    }
-  }
-}
-if ($RequiredOptions.Count -eq 0) {
-  # As there are no prebuild steps, add an empty one to ensure the YAML is still valid.
-  $RequiredOptions += @{
-    "Name" = "No Prebuild"
-    "PackageRequirement" = $False
-    "Image" = $BuildPlatform
-  }
-}
-$RequiredOptions = $RequiredOptions | ConvertTo-Json -AsArray
-$RequiredOptions = $RequiredOptions -replace "`r?`n", ""
+$RequiredOptions = ./steps/package-options.ps1 -Options $Options -Version $Version -BuildPlatform $BuildPlatform
+$RunPerformance = @($Options | Where-Object { $_.PackageRequirement -and $_.RunPerformance }).Count -gt 0
 Write-Host $RequiredOptions
 Write-Output options=$RequiredOptions | Out-File $GitHubOutput -Append
+
+# The Build job packs every package the repository makes, and some pack the
+# output of every entry (51degrees-dotnet's NuGet packages hold each
+# platform's native library). So the Pre Build entries are every entry that
+# builds a package, even where the tests run on fewer. With Only, the entries
+# that don't run the performance tests already have RunPerformance off.
+$PrebuildOptions = $Performance -eq 'Only' ? (./steps/package-options.ps1 -Options $AllOptions -Version $Version -BuildPlatform $BuildPlatform) : $RequiredOptions
+Write-Host $PrebuildOptions
+Write-Output prebuildoptions=$PrebuildOptions | Out-File $GitHubOutput -Append
 if ($RunPerformance) { Write-Output runperformance=true | Out-File $GitHubOutput -Append }
 Write-Output $RequiredOptions
 Write-Output "::endgroup::"
