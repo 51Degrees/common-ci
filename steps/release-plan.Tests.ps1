@@ -192,6 +192,34 @@ Describe 'Get-ReleasePlan' {
         @(Get-ReleasePlan $script:Repo $script:Graph).Count | Should -Be 0
     }
 
+    It 'releases a dependent of a package tagged at HEAD, which stays out' {
+        # A publish that stopped after tagging 'a' leaves 'b' unreleased,
+        # though 'b' changed only by depending on 'a'.
+        $graph = @(
+            New-Package 'a' 'a/a'
+            New-Package 'b' 'b/b' @('a'))
+        $script:Repo = New-Repo @('a/a/a.py', 'b/b/a.py') @(
+            'a/1.0.0', 'b/1.0.0')
+        Add-Commit $script:Repo @('a/a/a.py')
+        git -C $script:Repo tag 'a/1.0.1'
+        $plan = @(Get-ReleasePlan $script:Repo $graph)
+        $plan.Name | Should -Be @('b')
+        $plan[0].Version | Should -Be '1.0.1'
+        $plan[0].Reason | Should -Be 'a package it depends on is released'
+    }
+
+    It 'releases nothing when a package and its dependent are tagged at HEAD' {
+        $graph = @(
+            New-Package 'a' 'a/a'
+            New-Package 'b' 'b/b' @('a'))
+        $script:Repo = New-Repo @('a/a/a.py', 'b/b/a.py') @(
+            'a/1.0.0', 'b/1.0.0')
+        Add-Commit $script:Repo @('a/a/a.py')
+        git -C $script:Repo tag 'a/1.0.1'
+        git -C $script:Repo tag 'b/1.0.1'
+        @(Get-ReleasePlan $script:Repo $graph).Count | Should -Be 0
+    }
+
     It 'continues from the highest tag, not the latest one made' {
         $script:Repo = New-Repo $script:AllFiles ($script:AllTags + @(
             'ipi/4.5.0', 'dd/4.5.9'))
