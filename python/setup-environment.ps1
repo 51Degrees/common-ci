@@ -6,6 +6,9 @@ param (
 
 Write-Output "Checking Python version"
 $version = (-split (python --version))[1]
+if (-not $version) {
+    throw "Python in the environment did not report a version"
+}
 Write-Output "Environment has Python $version"
 
 # A version ending in t, such as 3.14t, is the free-threaded build. It prints
