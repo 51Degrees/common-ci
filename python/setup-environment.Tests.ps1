@@ -4,12 +4,29 @@
 # Invoke-Pester ./python/setup-environment.Tests.ps1
 
 BeforeDiscovery {
-    $standard = Get-Command python3.14 -CommandType Application -ErrorAction Ignore
+    # The path of $Name when it is on the PATH and runs, meaning --version
+    # prints a Python version. A runner can have a name on the PATH that
+    # does not run, such as a link to a file that is not there.
+    function Find-Interpreter([string]$Name) {
+        $command = Get-Command $Name -CommandType Application -ErrorAction Ignore
+        if (-not $command) { return $null }
+        $path = $command[0].Source
+        # A link to a missing file is not run, as PowerShell would hand it to
+        # the desktop opener, which fails or is not there.
+        $target = (Get-Item $path -Force).ResolveLinkTarget($true)
+        if ($target -and -not $target.Exists) { return $null }
+        try { $output = & $path --version 2>&1 } catch { return $null }
+        # Line by line, so a warning printed before the version does not hide it.
+        if (-not ($output -match '^Python \d')) { return $null }
+        return $path
+    }
+
+    $standard = Find-Interpreter python3.14
     # On a free-threaded install, python3.14 can be a link to python3.14t.
-    if ($standard -and (& $standard[0].Source -c "print(__import__('sysconfig').get_config_var('Py_GIL_DISABLED'))") -eq '1') {
+    if ($standard -and (& $standard -c "print(__import__('sysconfig').get_config_var('Py_GIL_DISABLED'))") -eq '1') {
         $standard = $null
     }
-    $freeThreaded = Get-Command python3.14t -CommandType Application -ErrorAction Ignore
+    $freeThreaded = Find-Interpreter python3.14t
 }
 
 BeforeAll {
@@ -36,7 +53,10 @@ BeforeAll {
         if ($global:SetupEnvironmentRunner.Interpreter) {
             return & $global:SetupEnvironmentRunner.Interpreter @args
         }
-        if ($args[0] -eq '--version') { return "Python $($global:SetupEnvironmentRunner.Version)" }
+        if ($args[0] -eq '--version') {
+            if (-not $global:SetupEnvironmentRunner.Version) { return }
+            return "Python $($global:SetupEnvironmentRunner.Version)"
+        }
         if ($args[0] -eq '-c') { return $global:SetupEnvironmentRunner.GilDisabled }
         throw "Unexpected python call: $args"
     }
@@ -83,6 +103,11 @@ Describe 'setup-environment.ps1' {
         { Invoke-Check '3.14T' } | Should -Throw 'Wrong Python version*'
     }
 
+    It 'fails when python reports no version' {
+        Set-Runner '' '0'
+        { Invoke-Check '3.14' } | Should -Throw 'Python in the environment did not report a version'
+    }
+
     It 'fails a t version that does not match' {
         Set-Runner '3.13.5' '1'
         { Invoke-Check '3.14t' } | Should -Throw 'Wrong Python version*'
@@ -90,18 +115,18 @@ Describe 'setup-environment.ps1' {
 }
 
 Describe 'setup-environment.ps1 with real interpreters' {
-    It 'passes 3.14t on python3.14t' -Skip:(-not $freeThreaded) {
-        Set-Interpreter (Get-Command python3.14t -CommandType Application)[0].Source
+    It 'passes 3.14t on python3.14t' -Skip:(-not $freeThreaded) -ForEach @{ Path = $freeThreaded } {
+        Set-Interpreter $Path
         { Invoke-Check '3.14t' } | Should -Not -Throw
     }
 
-    It 'fails 3.14t on python3.14' -Skip:(-not $standard) {
-        Set-Interpreter (Get-Command python3.14 -CommandType Application)[0].Source
+    It 'fails 3.14t on python3.14' -Skip:(-not $standard) -ForEach @{ Path = $standard } {
+        Set-Interpreter $Path
         { Invoke-Check '3.14t' } | Should -Throw '*not the free-threaded build'
     }
 
-    It 'passes 3.14 on python3.14' -Skip:(-not $standard) {
-        Set-Interpreter (Get-Command python3.14 -CommandType Application)[0].Source
+    It 'passes 3.14 on python3.14' -Skip:(-not $standard) -ForEach @{ Path = $standard } {
+        Set-Interpreter $Path
         { Invoke-Check '3.14' } | Should -Not -Throw
     }
 }
