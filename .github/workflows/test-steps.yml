@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - 'steps/**'
+      - 'python/**'
       - 'actions/**'
       - '.github/actions/**'
       - '.github/workflows/**'
@@ -14,6 +15,7 @@ on:
     branches: [ main ]
     paths:
       - 'steps/**'
+      - 'python/**'
       - 'actions/**'
       - '.github/actions/**'
       - '.github/workflows/**'
@@ -43,7 +45,7 @@ jobs:
         run: |
           Import-Module Pester -MinimumVersion 5.0.0
           $config = New-PesterConfiguration
-          $config.Run.Path = './steps'
+          $config.Run.Path = './steps', './python'
           $config.Run.Exit = $true
           $config.Output.Verbosity = 'Detailed'
           Invoke-Pester -Configuration $config
