@@ -169,6 +169,8 @@ function Get-ReleasedVersions([string]$RepoPath, [string]$Name,
 #
 # A package already tagged at HEAD was released from this commit, so it is
 # left out, which makes a second publish of the same commit release nothing.
+# It still releases the packages that depend on it, because a publish that
+# stopped after tagging it would otherwise leave them unreleased.
 # A package with no tag has never been released and starts at its
 # FirstVersion. A package that is not published is never in the plan, so a
 # change to it is tested but releases nothing.
@@ -180,9 +182,11 @@ function Get-ReleasePlan([string]$RepoPath, $Packages = $null) {
 
     $previous = @{}
     $reasons = @{}
+    $releasedAtHead = [Collections.Generic.List[string]]::new()
     foreach ($package in $published) {
         $atHead = Get-ReleasedVersions $RepoPath $package.Name -AtHead
         if ($atHead.Count -gt 0) {
+            $releasedAtHead.Add($package.Name)
             continue
         }
         $released = @(Get-VersionTags $RepoPath -Prefix $package.Name)
@@ -215,12 +219,14 @@ function Get-ReleasePlan([string]$RepoPath, $Packages = $null) {
     }
 
     # A dependent is released with its dependency, as long as it was not
-    # already released from this commit.
+    # already released from this commit. A package tagged at HEAD seeds this
+    # too, so its dependents are released even though their folders did not
+    # change, as they are after a publish that stopped part way.
     $candidates = @($published.Name | Where-Object {
         $previous.ContainsKey($_) -eq $true
     })
-    $changed = @($reasons.Keys)
-    $toRelease = @(Get-DependentClosure $published $changed | Where-Object {
+    $seed = @($reasons.Keys) + @($releasedAtHead)
+    $toRelease = @(Get-DependentClosure $published $seed | Where-Object {
         $candidates -contains $_
     })
 
