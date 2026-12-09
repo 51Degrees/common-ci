@@ -173,6 +173,11 @@ Dot-sourced, rather than run, by the scripts of a repository that gives each pac
 
 `Get-PackageVersions` gives the version of every published package once `HEAD` is released, which is its version in the plan, or its last release when the plan leaves it out, for a build that sets each package's version and its requirements on the others. It returns an ordered dictionary, in the order of `ci/packages.json`, from each package's name to its `Name`, `Path`, `Version`, `Previous` (its last release), `Release` (whether the plan releases it) and `Reason`. A function with a `[hashtable]` parameter takes the dictionary as it is, and reads each version as `$versions[<name>].Version`. Its values are every published package, so they are not a plan for the `-Plan` of `check-version-bump.ps1` or `check-release-interval.ps1`, which take `Get-ReleasePlan`'s output, because the interval check would refuse a package released less than a week ago that the release leaves alone.
 
+## Check Pull Request Into Default
+**Script: `check-pull-request-into-default.ps1`**
+
+Run by `.github/workflows/only-rc-into-main.yml` on every pull request. Into the default branch, a pull request from `rc` passes and, where the repository publishes packages, goes on to the [release interval](#release-interval) check. One from a fork fails. One from any other branch passes when none of its changed files counts towards a published package, by the rules of [Release Plan](#release-plan) as the default branch has them, and fails when one does. A repository with no `ci/packages.json` is taken as one package that is the whole repository. A pull request into any other branch passes.
+
 ## Run Repo Script
 **Script: `run-script.ps1`**
 
