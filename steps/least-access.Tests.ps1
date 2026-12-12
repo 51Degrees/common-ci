@@ -306,13 +306,13 @@ Describe 'The shared copy of the assets in <_.Name>' -ForEach $Workflows {
         }
     }
 
-    # The copy comes from the branch of common-ci whose scripts the run uses,
-    # read with the automation token.
-    It 'restores the copy made by the branch of common-ci the run uses' {
+    # The copy is the one main makes, whichever branch of common-ci the run
+    # uses, read with the automation token.
+    It 'restores the copy main makes, whichever branch of common-ci the run uses' {
         foreach ($name in $script:Jobs.Keys) {
             foreach ($step in Get-Steps $script:Jobs[$name]) {
                 if ($step -cnotmatch 'uses: \./\.github/actions/prefetch_assets') { continue }
-                $step | Should -Match "common-ci-branch: \$\{\{ inputs\.common-ci-ref \|\| 'main' \}\}"
+                $step | Should -Not -Match 'common-ci-branch'
                 $step | Should -Match 'github-token: \$\{\{ secrets\.CI_ACCESS_TOKEN \}\}'
                 $step | Should -Match 'if: .*inputs\.cache-assets'
             }

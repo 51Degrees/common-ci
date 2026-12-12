@@ -75,14 +75,14 @@ Describe 'find-shared-assets.ps1' {
         Invoke-Step | Should -Be '3'
     }
 
-    It 'reads the runs of the branch it is given, main by default' {
+    # There is one copy, the one main makes, so a run that uses another
+    # branch of common-ci restores it too.
+    It 'reads only the runs on main, and takes no branch' {
         $script:Test.Polls = @(, @(New-Run 3 1))
         $script:Test.Artifacts = @{ 3 = @{ name = 'shared-assets'; expired = $false } }
         Invoke-Step | Out-Null
         $script:Test.Urls[0] | Should -Match '^repos/51Degrees/common-ci/actions/workflows/nightly-shared-assets\.yml/runs\?branch=main&'
-        $script:Test.Urls = @()
-        Invoke-Step @{ Branch = 'build/test' } | Out-Null
-        $script:Test.Urls[0] | Should -Match 'branch=build%2Ftest&'
+        (Get-Command $script:Step).Parameters.Keys | Should -Not -Contain 'Branch'
     }
 
     It 'skips a run that failed, a run started another way, and one from another repository' {
