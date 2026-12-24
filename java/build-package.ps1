@@ -55,10 +55,21 @@ try {
     gpg --list-keys
 
     try {
-        az login --service-principal --allow-no-subscriptions `
-            --username $env:CODE_SIGNING_KEY_VAULT_CLIENT_ID `
-            --password $env:CODE_SIGNING_KEY_VAULT_CLIENT_SECRET `
-            --tenant $env:CODE_SIGNING_KEY_VAULT_TENANT_ID `
+        # Azure's sign-in sometimes gives no usable answer, so it is asked up to
+        # three times. The last failure ends the build.
+        for ($try = 1; ; $try++) {
+            try {
+                az login --service-principal --allow-no-subscriptions `
+                    --username $env:CODE_SIGNING_KEY_VAULT_CLIENT_ID `
+                    --password $env:CODE_SIGNING_KEY_VAULT_CLIENT_SECRET `
+                    --tenant $env:CODE_SIGNING_KEY_VAULT_TENANT_ID
+                break
+            } catch {
+                if ($try -eq 3) { throw "Signing in to Azure for code signing failed $try times. The last error is above." }
+                Write-Host "Signing in to Azure for code signing failed, try $try of 3. Trying again in 20 seconds."
+                Start-Sleep -Seconds 20
+            }
+        }
 
         $vaultAccessToken = (az account get-access-token --resource "https://vault.azure.net" --tenant $env:CODE_SIGNING_KEY_VAULT_TENANT_ID | ConvertFrom-Json).accessToken
 
@@ -78,7 +89,8 @@ try {
             "-DkeyvaultAccessToken=$vaultAccessToken" `
             "-DskipPublishing=true"
     } finally {
-        az logout
+        # A failed sign-out would hide the error that ended the block above.
+        try { az logout } catch { Write-Host "Signing out of Azure failed: $_" }
     }
 
     Write-Host "Maven local 51d repo contents:"
