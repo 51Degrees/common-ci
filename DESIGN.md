@@ -258,8 +258,7 @@ The [prefetch_assets](.github/actions/prefetch_assets/action.yml) action restore
 [actions/fetch-assets](actions/fetch-assets/action.yml), for a workflow outside this framework, restores the assets
 it names. `prefetch_assets` takes the key as its `encryption-key` input. `actions/fetch-assets` takes it from
 `CACHE_ENCRYPTION_KEY` in the calling step's environment, which a workflow sets on that step alone from the secret of
-that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both take the copy from the newest successful run of the workflow on a branch of common-ci, `main` unless
-told otherwise, started by its schedule or by hand and less than 48 hours old, so the day before's copy serves until the day's is ready, as
+that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both take the copy from the newest successful run of the workflow on common-ci's `main`, started by its schedule or by hand and less than 48 hours old, so the day before's copy serves until the day's is ready, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
 request, never counts. When there is no such copy and a run that would make one is queued or running, they wait for it,
 looking every two minutes for up to 30 minutes. `prefetch_assets` restores only the assets named in its `assets` input
@@ -274,8 +273,9 @@ hand with `gh workflow run nightly-shared-assets.yml -R 51Degrees/common-ci`. An
 the copy does not hold is added to `steps/shared-assets.psd1`, and the workflow is started again.
 
 The reusable workflows restore the copy in each job that builds or tests when the caller sets the `cache-assets`
-input to `true`. They take it from the runs on the branch of common-ci the run uses, being `common-ci-ref`, or `main`
-when that is empty, so a change to this workflow is tried on its own branch first. The repository's
+input to `true`. They take it from the runs on `main`, also when `common-ci-ref` names another branch, because there
+is one copy, the one `main` makes. A change to the Nightly Shared Assets workflow can still be tried by running it by
+hand on its own branch, but other runs restore the copy it makes only once it is on `main`. The repository's
 `ci/fetch-assets.ps1` then finds its assets in the `${{ github.workspace }}/common/assets` directory. If a repository
 requires assets to be located in a different place, [symbolic links](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.management/new-item?view=powershell-7.2#example-7-create-a-symbolic-link-to-a-file-or-folder)
 or regular file copies may be used to put them in the right places during build.
