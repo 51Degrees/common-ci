@@ -225,7 +225,8 @@ jobs:
     runs-on: ${{ matrix.options.image }}
     timeout-minutes: 120
 
-    steps:
+    # The job that measures again runs these steps too.
+    steps: &test-steps
       - name: Checkout Common
         if: ${{ matrix.options.packagerequirement }}
         uses: actions/checkout@v6
@@ -310,7 +311,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ matrix.options.RunPerformance }}
         with:
-          name: performance_results-publish-${{ matrix.options.name }}
+          name: performance_${{ env.MEASURED || 'results' }}-publish-${{ matrix.options.name }}
           path: ${{ inputs.repo-name }}/test-results/performance-summary/results_*.json
 
       - name: Publish Test Results
@@ -318,15 +319,69 @@ jobs:
         uses: ./.github/actions/publish_test_results
         with:
           repo-name: ${{ inputs.repo-name }}
-          name: ${{ matrix.options.name }}
+          name: ${{ matrix.options.name }}${{ env.MEASURED && ' measured again' || '' }}
           skip-unit: true
           skip-performance: true
+
+  # Names the configurations with a figure outside its limits, so they are
+  # measured once more. A failure here leaves the first figures to be compared.
+  FindSlow:
+    name: Find Slow Figures
+    runs-on: ubuntu-latest
+    needs: [ Configure, Test ]
+    if: ${{ needs.Configure.outputs.runperformance }}
+    outputs:
+      again: ${{ steps.find.outputs.again }}
+    steps:
+      - name: Checkout Common
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ inputs.org-name }}/common-ci
+          ref: ${{ inputs.common-ci-ref }}
+
+      - name: Download Performance Results Artifact
+        uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: performance_results-publish-*
+          merge-multiple: true
+
+      - name: Find Figures Outside Their Limits
+        id: find
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
+          _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
+        run: |
+          ./steps/compare-performance.ps1 `
+          -RepoName '${{ inputs.repo-name }}' `
+          -OrgName '${{ inputs.org-name }}' `
+          -Branch $env:_51DEGREES_BRANCH `
+          -AllOptions (ConvertFrom-Json -AsHashtable '${{ needs.Configure.outputs.options }}') `
+          -FindOnly $env:GITHUB_OUTPUT
+
+  # Each job gets a new runner, so a slow one cannot make both figures slow.
+  # Everything runs again, because the performance tests follow the others.
+  TestAgain:
+    needs: [ Configure, FindSlow ]
+    if: ${{ !cancelled() && !failure() && !contains(fromJSON('["", "[]"]'), needs.FindSlow.outputs.again) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        options: ${{ fromJSON(needs.FindSlow.outputs.again) }}
+    name: Test Again - ${{ matrix.options.name }}
+    runs-on: ${{ matrix.options.image }}
+    timeout-minutes: 120
+    env:
+      MEASURED: again
+    steps: *test-steps
 
   ComparePerformance:
     name: Compare Performance
     runs-on: ubuntu-latest
-    if: ${{ needs.Configure.outputs.runperformance }}
-    needs: [Configure, Test]
+    # Runs when nothing had to be measured again and that job was skipped.
+    if: ${{ !cancelled() && !failure() && needs.Test.result == 'success' }}
+    needs: [Configure, Test, FindSlow, TestAgain]
     # Nightly Publish's ComparePerformance writes gh-images too, until the
     # repository sets skip-compare-performance, and each run replaces the
     # branch. One at a time, so neither loses the other's push mid-way.
@@ -346,6 +401,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: performance_results-publish-*
+          merge-multiple: true
+
+      - name: Download Second Performance Results Artifact
+        if: ${{ needs.TestAgain.result == 'success' }}
+        uses: actions/download-artifact@v8
+        with:
+          pattern: performance_again-publish-*
+          path: again
           merge-multiple: true
 
       # Continues on failure, so that tonight's figures are still kept as
