@@ -13,7 +13,7 @@ on:
         type: string
         required: true
       branch:
-        description: 'Branch to build and test; empty uses the branch the workflow runs on'
+        description: 'Branch to build and test, rc by default; empty uses the branch the workflow runs on'
         type: string
         default: rc
       build-platform:
