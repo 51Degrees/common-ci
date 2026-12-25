@@ -512,7 +512,7 @@ Results are automatically picked up by the `nightly-pr-to-main` workflow, and wr
 
 ![Plot Example](./images/example-plot.png)
 
-Runners differ in speed, and a slow one can give a figure a fraction of its usual size, so no fixed value is tested. A figure is outside its limits when it is below 75% of the lowest of the nine before it, or for a time, above the highest divided by 0.75. The configuration is then measured once more in the same run, on a new runner, and the better figure is compared and kept. The run fails only when both are outside the limits. An area on the plot shows the accepted range.
+Runners differ in speed, and a slow one can give a figure a fraction of its usual size, so no fixed value is tested. A figure is outside its limits when it is below 75% of the lowest of the nine before it, or for a time, above the highest divided by 0.75. The configuration is then measured once more in the same run, on a new runner, and the better figure is compared and kept. The run fails only when both are outside the limits, or when the second measurement fails and the first is outside them. An area on the plot shows the accepted range.
 
 Every metric is a rate or a time, so a figure that is not a number above zero is
 a broken measurement and not a result. `compare-performance.ps1` leaves it out of
@@ -527,7 +527,7 @@ the images branch is recreated on every run. The step then fails, once the other
 metrics are compared and the graphs are pushed. That does not stop a merge or a
 release, because the `Compare Performance` step continues on error.
 
-If the test passes, then the successful results are written to an artifact. Only successful results are used when getting past results. This prevents a performance degradation from changing the mean and deviation, which in turn could allow future degradations to pass this test.
+The results are written to an artifact whether or not the comparison passes, and later runs compare with them. A lasting drop therefore becomes the lowest of the nine, and the runs after it can pass.
 
 Note that if there are less than ten data points, it is not considered a failure, but a warning is logged.
 

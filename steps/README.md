@@ -51,6 +51,10 @@ results file can't be read, when the graphs can't be published, or when a
 configuration that produced results on earlier runs produced none. A configuration
 that has never produced results gets a warning annotation and is skipped.
 
+With `-FindOnly` it never fails for a figure. It writes the configurations to
+measure again to the file given. `-AgainDir` is the folder with the second
+measurement, and the better of the two figures is compared.
+
 For a more in depth description of this, see [Performance Tests](/DESIGN.md#performance-tests)
 
 ## Configure Git

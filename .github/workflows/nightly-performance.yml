@@ -379,8 +379,9 @@ jobs:
   ComparePerformance:
     name: Compare Performance
     runs-on: ubuntu-latest
-    # Runs when nothing had to be measured again and that job was skipped.
-    if: ${{ !cancelled() && !failure() && needs.Test.result == 'success' }}
+    # Runs whether the second measurement was skipped, passed or failed. The
+    # first figures are compared when there is no second.
+    if: ${{ !cancelled() && needs.Test.result == 'success' }}
     needs: [Configure, Test, FindSlow, TestAgain]
     # Nightly Publish's ComparePerformance writes gh-images too, until the
     # repository sets skip-compare-performance, and each run replaces the
@@ -404,8 +405,9 @@ jobs:
           merge-multiple: true
 
       - name: Download Second Performance Results Artifact
-        if: ${{ needs.TestAgain.result == 'success' }}
+        if: ${{ needs.TestAgain.result != 'skipped' }}
         uses: actions/download-artifact@v8
+        continue-on-error: true
         with:
           pattern: performance_again-publish-*
           path: again

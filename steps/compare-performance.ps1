@@ -244,7 +244,8 @@ function Generate-PerformanceResults {
             Write-Warning "There are only '$($Values.Count - 1)' historic results, so this will not be considered a failure"
         } else {
             # Failed at the end, so the other graphs and the push still happen.
-            $script:outsideLimits += "$Name $MetricName"
+            $once = (Test-Path "$AgainDir/results_$Name.json") ? '' : ' (measured once, as there is no second figure)'
+            $script:outsideLimits += "$Name $MetricName$once"
             $script:measureAgain += $Name
         }
     }

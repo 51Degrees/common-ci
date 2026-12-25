@@ -254,7 +254,13 @@ Describe 'compare-performance.ps1' {
         It 'fails when both are outside the limits' {
             $run = Invoke-Step -Current @{ demo = New-Results '200' } `
                 -Again @{ demo = New-Results '210' } -History @{ demo = $script:Steady }
-            $run.Log | Should -Match 'outside the acceptable limits: demo Rate'
+            $run.Log | Should -Match 'outside the acceptable limits: demo Rate(?! \(measured once)'
+            $run.Code | Should -Be 1
+        }
+
+        It 'fails on the first figure, and says so, when the second measurement gave none' {
+            $run = Invoke-Step -Current @{ demo = New-Results '200' } -History @{ demo = $script:Steady }
+            $run.Log | Should -Match 'outside the acceptable limits: demo Rate \(measured once'
             $run.Code | Should -Be 1
         }
 
