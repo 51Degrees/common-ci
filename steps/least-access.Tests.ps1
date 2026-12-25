@@ -33,12 +33,19 @@ BeforeAll {
             }
             if ($name) { $jobs[$name] += "$line`n" }
         }
+        # A job may run the steps of another, by a YAML anchor and its alias.
+        foreach ($name in [string[]]$jobs.Keys) {
+            if ($jobs[$name] -cnotmatch '(?m)^    steps: \*(\S+)$') { continue }
+            $from = @($jobs.Values) -cmatch "(?m)^    steps: &$([regex]::Escape($Matches[1]))$"
+            $jobs[$name] = $jobs[$name] -creplace '(?m)^    steps: \*\S+$', ("    steps:`n" + (Get-Steps $from[0] | Join-String))
+        }
         return $jobs
     }
 
     # The steps of a job or an action as a list of texts. A step starts at a
-    # '- ' at the indentation of the first item under 'steps:', and the list
-    # ends at the first line, other than a comment, indented less than that.
+    # '- ' at the indentation of the first item under 'steps:', which may have a YAML anchor,
+    # and the list ends at the first line, other than a comment, indented less
+    # than that.
     function Get-Steps ([string]$JobText) {
         $steps = @()
         $current = $null
@@ -46,7 +53,7 @@ BeforeAll {
         $indent = $null
         foreach ($line in $JobText -split "`n") {
             if (-not $inSteps) {
-                if ($line -cmatch '^\s*steps:\s*$') { $inSteps = $true; $indent = $null }
+                if ($line -cmatch '^\s*steps:(\s*&\S+)?\s*$') { $inSteps = $true; $indent = $null }
                 continue
             }
             if ($line -match '^\s*(#.*)?$') {
@@ -82,7 +89,7 @@ BeforeAll {
 
     # The jobs that run a caller's build, test or publish scripts, and so need
     # the secrets in the environment.
-    $script:ExportingJobs = @('PreBuild', 'Build', 'Test', 'Package', 'BuildAndTest')
+    $script:ExportingJobs = @('PreBuild', 'Build', 'Test', 'TestAgain', 'Package', 'BuildAndTest', 'BuildAndTestAgain')
 
     # The data file license, which only the steps that download the data files
     # take.
@@ -131,7 +138,7 @@ Describe 'Secrets in <_.Name>' -ForEach $Workflows {
     # The calling repository's own list goes to the jobs that run its build
     # and test scripts, and never to a job that publishes or signs.
     It 'passes the calling repository''s list only to the jobs that run its build and test scripts' {
-        $callerJobs = @('BuildAndTest', 'PreBuild', 'Test')
+        $callerJobs = @('BuildAndTest', 'BuildAndTestAgain', 'PreBuild', 'Test', 'TestAgain')
         foreach ($name in $script:Jobs.Keys) {
             foreach ($step in Get-Steps $script:Jobs[$name]) {
                 if ($step -cnotmatch 'export-secrets\.ps1') { continue }
@@ -426,6 +433,24 @@ Describe 'How these checks read the steps' {
         $steps = @(Get-Steps $action)
         $steps.Count | Should -Be 2
         $steps[1] | Should -Match '- one'
+    }
+
+    It 'reads the steps a job takes from another by a YAML alias' {
+        $workflow = Join-Path $TestDrive 'alias.yml'
+        @(
+            'jobs:'
+            '  First:'
+            '    steps: &shared'
+            '      - run: ./first.ps1'
+            '      - run: ./last.ps1'
+            '  Second:'
+            '    env:'
+            '      _51DEGREES_EXAMPLE: again'
+            '    steps: *shared'
+        ) | Set-Content $workflow
+        $steps = @(Get-Steps (Get-Jobs $workflow)['Second'])
+        $steps.Count | Should -Be 2
+        $steps[1] | Should -Match 'last\.ps1'
     }
 
     It 'leaves the comments out of what a step runs' {

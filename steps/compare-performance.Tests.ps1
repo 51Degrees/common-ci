@@ -12,7 +12,7 @@ BeforeAll {
 
     $script:Runner = Join-Path $TestDrive 'runner.ps1'
     Set-Content -Path $script:Runner -Value @'
-param($Step, $Zips, $Names, $Branch = 'main', $ImagesBranch = '', [switch]$Publish, [switch]$NoGitHub)
+param($Step, $Zips, $Names, $Branch = 'main', $ImagesBranch = '', $FindOnly = '', [switch]$Publish, [switch]$NoGitHub)
 $ErrorActionPreference = 'Stop'
 $global:Zips = $Zips
 $global:NoGitHub = $NoGitHub
@@ -28,7 +28,7 @@ $options = @($Names -split ',' | ForEach-Object {
     @{ Name = $_; RunPerformance = $true }
 })
 & $Step -RepoName demo -OrgName org -AllOptions $options -DryRun $true `
-    -Branch $Branch -ImagesBranch $ImagesBranch -Publish:$Publish
+    -Branch $Branch -ImagesBranch $ImagesBranch -FindOnly $FindOnly -Publish:$Publish
 exit $LASTEXITCODE
 '@
 
@@ -42,6 +42,9 @@ exit $LASTEXITCODE
         param(
             [Parameter(Mandatory)][System.Collections.IDictionary]$Current,
             [System.Collections.IDictionary]$History = @{},
+            # Second measurements, taken on another runner.
+            [System.Collections.IDictionary]$Again = @{},
+            [switch]$FindOnly,
             [string]$Branch = 'main',
             [string]$ImagesBranch = '',
             # Configurations that have history but no results tonight.
@@ -54,6 +57,10 @@ exit $LASTEXITCODE
         New-Item -ItemType Directory -Force -Path $zips | Out-Null
         foreach ($name in $Current.Keys) {
             Set-Content (Join-Path $work "results_$name.json") $Current[$name]
+        }
+        New-Item -ItemType Directory -Force -Path (Join-Path $work 'again') | Out-Null
+        foreach ($name in $Again.Keys) {
+            Set-Content (Join-Path $work "again/results_$name.json") $Again[$name]
         }
 
         $runs = @($History.Values | ForEach-Object { @($_).Count } |
@@ -94,6 +101,7 @@ exit $LASTEXITCODE
                 -Step $script:Step -Zips $zips `
                 -Names (@($Current.Keys) + $Missing -join ',') `
                 -Branch $Branch -ImagesBranch $ImagesBranch `
+                -FindOnly ($FindOnly ? (Join-Path $work 'output.txt') : '') `
                 -Publish:$Publish -NoGitHub:$NoGitHub 2>&1 | Out-String
             $code = $LASTEXITCODE
         } finally {
@@ -137,9 +145,9 @@ Describe 'compare-performance.ps1' {
 
         It 'treats a metric an old run did not have as no figure at all' {
             $history = @('{"HigherIsBetter":{"Other":5}}', (New-Results '300'))
-            $run = Invoke-Step -Current @{ demo = New-Results '100' } `
+            $run = Invoke-Step -Current @{ demo = New-Results '250' } `
                 -History @{ demo = $history }
-            $run.Log | Should -Match 'Average: 200\s'
+            $run.Log | Should -Match 'Average: 275\s'
             $run.Log | Should -Not -Match 'WARNING'
             $run.Code | Should -Be 0
         }
@@ -163,17 +171,124 @@ Describe 'compare-performance.ps1' {
             $run.Code | Should -Be 1
         }
 
-        It 'stops at zero however wide the spread' {
+        It 'starts a quarter below the lowest earlier figure' {
             $run = Invoke-Step -Current @{ demo = New-Results '10' } -History @{
                 demo = @((New-Results '1000000'), (New-Results '1'))
             }
-            $run.Log | Should -Match 'Acceptable values: >0\s'
+            $run.Log | Should -Match 'Acceptable values: >0\.75\s'
             $run.Code | Should -Be 0
         }
 
         It 'keeps the fraction of a figure below one' {
             $run = Invoke-Step -Current @{ demo = New-Results '0.5' }
-            $run.Log | Should -Match 'Acceptable values: >0\.45\s'
+            $run.Log | Should -Match 'Acceptable values: >0\.375\s'
+        }
+
+        # The figures of Windows_Node_26 LookupsPerSecond from 13 to 22 December
+        # 2026, where the fastest runner was almost twice as fast as the slowest.
+        Context 'on runners of different speeds' {
+            BeforeAll {
+                $script:Runners = @('26876', '29296', '19047', '33955', '32472',
+                    '31353', '31657', '33147', '19065') |
+                    ForEach-Object { New-Results $_ }
+            }
+
+            It 'passes <Figure>, from a slow runner' -ForEach @(
+                @{ Figure = '19333' }, @{ Figure = '14500' }
+            ) {
+                $run = Invoke-Step -Current @{ demo = New-Results $Figure } `
+                    -History @{ demo = $script:Runners }
+                $run.Code | Should -Be 0
+            }
+
+            It 'fails <Figure>, a slowdown no runner explains' -ForEach @(
+                @{ Figure = '14000' }, @{ Figure = '9500' }, @{ Figure = '5245' }
+            ) {
+                $run = Invoke-Step -Current @{ demo = New-Results $Figure } `
+                    -History @{ demo = $script:Runners }
+                $run.Log | Should -Match 'outside the acceptable limits: demo Rate'
+                $run.Code | Should -Be 1
+            }
+        }
+    }
+
+    Context 'figures where lower is better' {
+
+        BeforeAll {
+            $script:Times = @('2', '3', '2', '2.5', '2', '3', '2', '2', '2') |
+                ForEach-Object { '{"LowerIsBetter":{"Time":' + $_ + '}}' }
+        }
+
+        It 'passes <Time>, within a third of the highest' -ForEach @(@{ Time = '1' }, @{ Time = '3.9' }) {
+            $run = Invoke-Step -Current @{ demo = '{"LowerIsBetter":{"Time":' + $Time + '}}' } `
+                -History @{ demo = $script:Times }
+            $run.Log | Should -Match 'Acceptable values: <4\s'
+            $run.Code | Should -Be 0
+        }
+
+        It 'fails a time above that' {
+            $run = Invoke-Step -Current @{ demo = '{"LowerIsBetter":{"Time":4.1}}' } `
+                -History @{ demo = $script:Times }
+            $run.Log | Should -Match 'outside the acceptable limits: demo Time'
+            $run.Code | Should -Be 1
+        }
+
+        It 'keeps the lower of two measurements' {
+            $run = Invoke-Step -Current @{ demo = '{"LowerIsBetter":{"Time":9}}' } `
+                -Again @{ demo = '{"LowerIsBetter":{"Time":2}}' } -History @{ demo = $script:Times }
+            $run.Code | Should -Be 0
+            (Read-Results $run 'demo').LowerIsBetter.Time | Should -Be 2
+        }
+    }
+
+    Context 'a second measurement on another runner' {
+
+        It 'passes when only the first is outside the limits, and keeps the better in the history' {
+            $run = Invoke-Step -Current @{ demo = New-Results '200' } `
+                -Again @{ demo = New-Results '980' } -History @{ demo = $script:Steady }
+            $run.Log | Should -Match 'was 200, and 980 on another runner'
+            $run.Code | Should -Be 0
+            (Read-Results $run 'demo').HigherIsBetter.Rate | Should -Be 980
+        }
+
+        It 'fails when both are outside the limits' {
+            $run = Invoke-Step -Current @{ demo = New-Results '200' } `
+                -Again @{ demo = New-Results '210' } -History @{ demo = $script:Steady }
+            $run.Log | Should -Match 'outside the acceptable limits: demo Rate(?! \(measured once)'
+            $run.Code | Should -Be 1
+        }
+
+        It 'fails on the first figure, and says so, when the second measurement gave none' {
+            $run = Invoke-Step -Current @{ demo = New-Results '200' } -History @{ demo = $script:Steady }
+            $run.Log | Should -Match 'outside the acceptable limits: demo Rate \(measured once'
+            $run.Code | Should -Be 1
+        }
+
+        It 'names only the configurations outside their limits, and does not fail' {
+            $run = Invoke-Step -FindOnly -Current ([ordered]@{
+                    slow = New-Results '200'
+                    fine = New-Results '1000'
+                }) -History @{ slow = $script:Steady; fine = $script:Steady }
+            $run.Code | Should -Be 0
+            $line = Get-Content (Join-Path $run.Folder 'output.txt')
+            $line | Should -Match '^again=\['
+            $again = @($line -replace '^again=' | ConvertFrom-Json)
+            $again.Name | Should -Be @('slow')
+        }
+
+        It 'names none when every figure is within its limits' {
+            $run = Invoke-Step -FindOnly -Current @{ fine = New-Results '1000' } `
+                -History @{ fine = $script:Steady }
+            Get-Content (Join-Path $run.Folder 'output.txt') | Should -Be 'again=[]'
+            $run.Code | Should -Be 0
+        }
+
+        It 'leaves a figure that cannot be real for the comparison to report' {
+            $run = Invoke-Step -FindOnly -Current @{ demo = New-Results '-5' } `
+                -History @{ demo = $script:Steady }
+            $run.Log | Should -Not -Match '::error::'
+            (Read-Results $run 'demo').HigherIsBetter.Rate | Should -Be -5
+            $run.Code | Should -Be 0
         }
     }
 
