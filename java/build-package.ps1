@@ -24,9 +24,10 @@ foreach ($name in 'JAVA_KEY_PGP_FILE', 'JAVA_GPG_KEY_PASSPHRASE',
 
 $packagePath = New-Item -ItemType directory -Force -Path package
 # Maven reads the repository's .mvn settings, such as its retries, only when it
-# is given the repository. What it prints goes to the log too, because -q sends
-# its errors to the output captured here.
-mvn -f $RepoName help:evaluate -Dexpression="settings.localRepository" -q -DforceStdout |
+# is given the repository. -N loads the root pom.xml alone, so the call does not
+# need the parents and extensions of the modules. What it prints goes to the log
+# too, because -q sends its errors to the output captured here.
+mvn -N -f $RepoName help:evaluate -Dexpression="settings.localRepository" -q -DforceStdout |
     Tee-Object -Variable mvnLocalRepo | Out-Host
 $mvnSettings = "$PWD/java/settings.xml"
 
