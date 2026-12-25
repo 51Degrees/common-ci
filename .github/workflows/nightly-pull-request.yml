@@ -190,7 +190,7 @@ jobs:
         uses: ./.github/actions/publish_test_results
         with:
           repo-name: ${{ inputs.repo-name }}
-          name: ${{ matrix.options.name }}${{ env.MEASURED && ' measured again' || '' }}
+          name: ${{ matrix.options.name }}${{ env._51DEGREES_MEASURED && ' measured again' || '' }}
           commit: ${{ steps.build-and-test.outputs.pr-sha }}
           skip-performance: ${{ !matrix.options.runperformance }}
 
@@ -198,7 +198,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ matrix.options.runperformance }}
         with:
-          name: performance_${{ env.MEASURED || 'results' }}-${{ inputs.pull-request-id }}-${{ matrix.options.name }}
+          name: performance_${{ env._51DEGREES_MEASURED || 'results' }}-${{ inputs.pull-request-id }}-${{ matrix.options.name }}
           path: ${{ github.workspace }}/${{ inputs.repo-name }}/test-results/performance-summary/results_*.json
           if-no-files-found: ignore
           include-hidden-files: true
@@ -262,7 +262,7 @@ jobs:
     runs-on: ${{ matrix.options.image }}
     timeout-minutes: ${{ inputs.build-test-timeout-minutes }}
     env:
-      MEASURED: again
+      _51DEGREES_MEASURED: again
     steps: *build-and-test-steps
 
   ComparePerformance:

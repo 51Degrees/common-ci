@@ -311,7 +311,7 @@ jobs:
         uses: actions/upload-artifact@v7
         if: ${{ matrix.options.RunPerformance }}
         with:
-          name: performance_${{ env.MEASURED || 'results' }}-publish-${{ matrix.options.name }}
+          name: performance_${{ env._51DEGREES_MEASURED || 'results' }}-publish-${{ matrix.options.name }}
           path: ${{ inputs.repo-name }}/test-results/performance-summary/results_*.json
 
       - name: Publish Test Results
@@ -319,7 +319,7 @@ jobs:
         uses: ./.github/actions/publish_test_results
         with:
           repo-name: ${{ inputs.repo-name }}
-          name: ${{ matrix.options.name }}${{ env.MEASURED && ' measured again' || '' }}
+          name: ${{ matrix.options.name }}${{ env._51DEGREES_MEASURED && ' measured again' || '' }}
           skip-unit: true
           skip-performance: true
 
@@ -373,7 +373,7 @@ jobs:
     runs-on: ${{ matrix.options.image }}
     timeout-minutes: 120
     env:
-      MEASURED: again
+      _51DEGREES_MEASURED: again
     steps: *test-steps
 
   ComparePerformance:

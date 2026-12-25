@@ -37,7 +37,7 @@ BeforeAll {
     }
 
     # The steps of a job or an action as a list of texts. A step starts at a
-    # '- ' at the indentation of the first item under 'steps:', and the list
+    # '- ' at the indentation of the first item under 'steps:', which may have a YAML anchor, and the list
     # ends at the first line, other than a comment, indented less than that.
     function Get-Steps ([string]$JobText) {
         $steps = @()
@@ -46,7 +46,7 @@ BeforeAll {
         $indent = $null
         foreach ($line in $JobText -split "`n") {
             if (-not $inSteps) {
-                if ($line -cmatch '^\s*steps:\s*$') { $inSteps = $true; $indent = $null }
+                if ($line -cmatch '^\s*steps:(\s*&\S+)?\s*$') { $inSteps = $true; $indent = $null }
                 continue
             }
             if ($line -match '^\s*(#.*)?$') {
