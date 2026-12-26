@@ -71,7 +71,7 @@ BeforeAll {
 
     # Makes a repository that records each library as a submodule at the
     # commit given, and clones it into the working folder as `demo`.
-    function New-Clone ([hashtable]$Recorded) {
+    function New-Clone ([hashtable]$Recorded, [string]$Follow) {
         $super = Join-Path $script:Root 'super'
         Invoke-Git init --quiet --initial-branch main $super | Out-Null
         foreach ($name in $Recorded.Keys) {
@@ -79,6 +79,11 @@ BeforeAll {
             Invoke-Git -C $super submodule --quiet add $url $name | Out-Null
             Invoke-Git -C (Join-Path $super $name) checkout --quiet $Recorded[$name] |
                 Out-Null
+            if ($Follow) {
+                Invoke-Git -C $super config --file .gitmodules `
+                    "submodule.$name.branch" $Follow | Out-Null
+                Invoke-Git -C $super add .gitmodules | Out-Null
+            }
             Invoke-Git -C $super add $name | Out-Null
         }
         Invoke-Git -C $super commit --quiet -m 'Add submodules' | Out-Null
@@ -88,10 +93,10 @@ BeforeAll {
 
     # Runs the step from the working folder, as the nightly does, and returns
     # what it printed.
-    function Invoke-Step {
+    function Invoke-Step ([string]$Branch) {
         Push-Location $script:Work
         try {
-            return (& $script:Step -RepoName demo | Out-String)
+            return (& $script:Step -RepoName demo -Branch $Branch | Out-String)
         } finally {
             Pop-Location
         }
@@ -208,5 +213,65 @@ Describe 'update-sub-modules.ps1' {
         Get-Head lib | Should -Be $first
         Get-Changes | Should -BeNullOrEmpty
         $output | Should -Not -Match 'stays'
+    }
+
+    It 'takes the rc of a submodule when the update goes into rc' {
+        $library = New-Library lib
+        $first = Invoke-Git -C $library rev-parse HEAD
+        $ahead = Add-CommitAhead $library
+        New-Clone @{ lib = $first }
+
+        Invoke-Step rc | Out-Null
+
+        Get-Head lib | Should -Be $ahead
+        Get-Changes | Should -Match 'lib'
+    }
+
+    It 'takes the main of a submodule when the update goes into main' {
+        $library = New-Library lib
+        $first = Invoke-Git -C $library rev-parse HEAD
+        Add-CommitAhead $library | Out-Null
+        $second = Add-Commit $library 'second'
+        New-Clone @{ lib = $first }
+
+        Invoke-Step main | Out-Null
+
+        Get-Head lib | Should -Be $second
+    }
+
+    It 'takes the default branch of a submodule with no rc' {
+        $library = New-Library lib
+        $first = Invoke-Git -C $library rev-parse HEAD
+        $second = Add-Commit $library 'second'
+        New-Clone @{ lib = $first }
+
+        Invoke-Step rc | Out-Null
+
+        Get-Head lib | Should -Be $second
+    }
+
+    It 'takes the branch .gitmodules names before the rc' {
+        $library = New-Library lib
+        $first = Invoke-Git -C $library rev-parse HEAD
+        Add-CommitAhead $library | Out-Null
+        $second = Add-Commit $library 'second'
+        New-Clone @{ lib = $first } main
+
+        Invoke-Step rc | Out-Null
+
+        Get-Head lib | Should -Be $second
+    }
+
+    It 'leaves a submodule at a commit its rc does not hold' {
+        $library = New-Library lib
+        Add-CommitAhead $library | Out-Null
+        $second = Add-Commit $library 'second'
+        New-Clone @{ lib = $second }
+
+        $output = Invoke-Step rc
+
+        Get-Head lib | Should -Be $second
+        Get-Changes | Should -BeNullOrEmpty
+        $output | Should -Match "lib stays at $second"
     }
 }

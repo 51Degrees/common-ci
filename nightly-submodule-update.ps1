@@ -23,7 +23,7 @@ Write-Output "::group::Clone $RepoName"
 Write-Output "::endgroup::"
 
 Write-Output "::group::Update Submodules"
-./steps/update-sub-modules.ps1 -RepoName $RepoName
+./steps/update-sub-modules.ps1 -RepoName $RepoName -Branch $Branch
 Write-Output "::endgroup::"
 
 Write-Output "::group::Check for Changes"
