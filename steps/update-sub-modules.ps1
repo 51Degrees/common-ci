@@ -1,23 +1,38 @@
 param (
     [Parameter(Mandatory=$true)]
-    [string]$RepoName
+    [string]$RepoName,
+    # The branch the update goes into.
+    [string]$Branch
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 
 # Moves each submodule to the head of the branch it follows, and only forward.
+# That is the branch .gitmodules names for it. Where .gitmodules names none, it
+# is the submodule's branch with the same name as $Branch, so an update into rc
+# takes the submodule's rc, or its default branch where it has no such branch.
 # A submodule stays at the commit the repository records when that head does
 # not hold the commit, because the move would drop every commit between them.
 
 $Warning = $env:CI -eq 'true' ? '::warning::' : ''
 
 Write-Output "Updating Submodules"
-$submodules = git -C $RepoName submodule foreach --quiet 'echo $sha1 $sm_path'
+$submodules = git -C $RepoName submodule foreach --quiet 'echo $sha1 $name $sm_path'
 foreach ($submodule in $submodules) {
-    $recorded, $path = $submodule -split ' ', 2
+    $recorded, $name, $path = $submodule -split ' ', 3
     $folder = Join-Path $RepoName $path
 
-    git -C $RepoName submodule update --remote -- $path
+    $follow = git config --file (Join-Path $RepoName '.gitmodules') --default '' "submodule.$name.branch"
+    if (-not $follow -and $Branch -and
+        (git -C $folder ls-remote --heads origin "refs/heads/$Branch")) {
+        # The clone holds the default branch alone, so the branch is fetched
+        # by name.
+        Write-Output "$path follows $Branch"
+        git -C $folder fetch --quiet origin "+refs/heads/${Branch}:refs/remotes/origin/$Branch"
+        git -C $folder checkout --quiet "refs/remotes/origin/$Branch"
+    } else {
+        git -C $RepoName submodule update --remote -- $path
+    }
     $head = git -C $folder rev-parse HEAD
     if ($head -eq $recorded) {
         continue

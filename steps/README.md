@@ -216,6 +216,8 @@ Saves the calling repository's `ci/ci-secrets.psd1`, read through the GitHub API
 
 Moves each submodule of the repo to the latest commit of the branch it follows, and only forward.
 
+A submodule follows the branch `.gitmodules` names for it. Where `.gitmodules` names none, it follows its branch with the same name as `-Branch`, the branch the update goes into, so an update into rc takes the submodule's rc. A submodule with no such branch follows its default branch.
+
 A submodule moves when that latest commit holds the commit the repo records for it. When it does not, for example because the repo records the head of a release branch that the submodule's main branch has not taken yet, the submodule stays where it is and the step says so with a warning. Moving it would take it backwards and drop every commit between the two. The step fetches the submodule's history to check this, because the clone holds one commit of each submodule.
 
 ## Update Tag
