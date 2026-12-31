@@ -192,7 +192,7 @@ Describe 'the workflows that run nightly-publish.configure.ps1' {
             Should -Match 'commit=\$Commit \| Out-File \$GitHubOutput'
         foreach ($workflow in $script:Workflows) {
             Get-Content -Raw $workflow.FullName |
-                Should -Match '(?m)^      commit: \$\{\{ steps\.configure\.outputs\.commit \}\}$' -Because $workflow.Name
+                Should -Match '(?m)^      commit: \$\{\{ steps\.configure\.outputs\.commit \}\}\r?$' -Because $workflow.Name
         }
     }
 
