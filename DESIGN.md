@@ -262,7 +262,7 @@ that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both t
 told otherwise, started by its schedule or by hand and less than 48 hours old, so the day before's copy serves until the day's is ready, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
 request, never counts. When there is no such copy and a run that would make one is queued or running, they wait for it,
-looking every two minutes for up to 30 minutes. `prefetch_assets` restores only the assets named in its `assets` input
+looking every two minutes for up to 30 minutes. If the download fails, both try it once more. `prefetch_assets` restores only the assets named in its `assets` input
 when it is given. They decrypt and decompress the licensed files and check every file against its SHA-256 with
 `steps/shared-assets.ps1 -Restore`. The compressed bytes stream between gzip and openssl, so no compressed copy is
 written to disk.

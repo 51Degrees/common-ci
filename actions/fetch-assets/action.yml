@@ -79,8 +79,23 @@ runs:
         $id = & "${{ github.action_path }}/../../steps/find-shared-assets.ps1" -Branch $env:_51DEGREES_BRANCH
         "run-id=$id" >> $env:GITHUB_OUTPUT
 
+    # The copy is one large file, and GitHub sometimes stops sending it. The
+    # action's own retries all use one download address, so a first failure
+    # is allowed and the next step asks for the file again.
     - name: Download the shared assets
+      id: download
+      continue-on-error: true
       if: steps.source.outputs.download != 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: shared-assets
+        path: shared-assets
+        repository: 51Degrees/common-ci
+        run-id: ${{ steps.find.outputs.run-id }}
+        github-token: ${{ inputs.github-token }}
+
+    - name: Download the shared assets again
+      if: steps.source.outputs.download != 'true' && steps.download.outcome == 'failure'
       uses: actions/download-artifact@v8
       with:
         name: shared-assets
