@@ -17,7 +17,7 @@
     downloads the assets itself, because that would be a second copy.
 
     It reads GitHub with the token in GH_TOKEN. GitHub answers a request with
-    a server error (HTTP 5xx) now and then, and the next one usually works,
+    a server error (HTTP 5xx), or not at all, now and then. The next usually works,
     so such a request is made again, up to ApiAttempts times in all. Any
     other failure ends the script at once.
 
@@ -41,8 +41,12 @@ $Artifact = 'shared-assets'
 $Events = @('schedule', 'workflow_dispatch')
 $Pending = @('queued', 'in_progress', 'waiting', 'pending', 'requested')
 
-# The answer gh api gives for a path. A server error is asked again after a
-# pause that grows with each attempt. gh writes the error to its error
+# What gh writes when a request got no answer: the connection could not be made
+# or was lost, or the name of the host was not found.
+$NoAnswer = '(dial|read|write) tcp|i/o timeout|TLS handshake|connection re(set|fused)|no such host|\bEOF\b|deadline exceeded|error connecting to'
+
+# The answer gh api gives for a path. A server error or a failed connection is
+# asked again after a pause that grows with each attempt. gh writes the error to its error
 # stream, which is read here rather than stopping the script. It is 'gh:
 # Server Error (HTTP 502)' when GitHub answers in JSON, and 'gh: HTTP 502'
 # when it does not.
@@ -63,10 +67,11 @@ function Invoke-GitHubApi ([string]$Path) {
         } catch {
             $message = $_.Exception.Message
         }
-        if ($message -notmatch '\bHTTP 5\d\d\b' -or $attempt -ge $ApiAttempts) {
+        if ($message -notmatch "\bHTTP 5\d\d\b|$NoAnswer" -or $attempt -ge $ApiAttempts) {
             throw $message
         }
-        Write-Host "GitHub answered $Path with a server error, so it is asked again ($attempt of $ApiAttempts): $message"
+        $what = $message -match $NoAnswer ? "The connection to GitHub failed for $Path" : "GitHub answered $Path with a server error"
+        Write-Host "$what, so it is asked again ($attempt of $ApiAttempts): $message"
         Start-Sleep -Seconds ($ApiRetrySeconds * $attempt)
     }
 }
