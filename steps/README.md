@@ -23,6 +23,8 @@ The repository must be clones before calling this.
 
 Clones the repo by name into the working directory. Optionally, a branch name can be provided.
 
+`-Commit` checks out that commit instead of the newest one on the branch, and stops if the branch doesn't hold it. The `nightly-publish.*.ps1` scripts pass the commit their workflow's Configure job cloned, so every job of a run builds and tests the same commit.
+
 All repos are assumed to be in the 51Degrees organization. For example the name `"common-ci"` would be cloned from the URL `https://github.com/51degrees/common-ci`.
 
 ## Commit Changes

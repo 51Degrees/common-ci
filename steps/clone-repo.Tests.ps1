@@ -56,23 +56,29 @@ BeforeAll {
 
     # Runs the step as a workflow does, into the working folder, and returns
     # what it printed.
-    function Invoke-Step ([hashtable]$Arguments) {
-        & $script:Step -RepoName demo -OrgName org -Branch rc -DestinationDir $script:Work @Arguments |
+    function Invoke-Step ([hashtable]$Arguments, [string]$Name = 'demo') {
+        & $script:Step -RepoName $Name -OrgName org -Branch rc -DestinationDir $script:Work @Arguments |
             Out-String
     }
 
     # The commit and the branch of the clone, or of a folder in it.
-    function Get-Head ([string]$Path = '') {
-        return Invoke-Git -C (Join-Path $script:Work "demo/$Path") rev-parse HEAD
+    function Get-Head ([string]$Path = '', [string]$Name = 'demo') {
+        return Invoke-Git -C (Join-Path $script:Work "$Name/$Path") rev-parse HEAD
     }
     function Get-Branch {
         return Invoke-Git -C (Join-Path $script:Work 'demo') branch --show-current
     }
 
-    # The steps of a workflow file, each as its text from its `- name:` line.
-    function Get-Steps ([string]$Path) {
-        $text = Get-Content -Raw $Path
-        return @([regex]::Split($text, '(?m)^(?=      - name:)') | Select-Object -Skip 1)
+    # The jobs of a workflow file, each as its text from its name's line.
+    function Get-Jobs ([string]$Path) {
+        $text = (Get-Content -Raw $Path) -replace '\r', ''
+        $jobs = $text.Substring($text.IndexOf("`njobs:`n"))
+        return @([regex]::Split($jobs, '(?m)^(?=  [A-Za-z][\w-]*:$)') | Select-Object -Skip 1)
+    }
+
+    # The steps of a job, each as its text from its `- name:` line.
+    function Get-Steps ([string]$Job) {
+        return @([regex]::Split($Job, '(?m)^(?=      - name:)') | Select-Object -Skip 1)
     }
 
     $script:CloneScripts = 'nightly-publish\.(prebuild|build|test|compare-performance|package)\.ps1'
@@ -147,15 +153,17 @@ Describe 'clone-repo.ps1' {
         $output | Should -Match "Checking out $built"
     }
 
-    It 'takes the commit from _51DEGREES_COMMIT, as the workflows set it' {
+    It 'leaves _51DEGREES_COMMIT alone, so another repository cloned in the same step takes its newest commit' {
+        # A repository's own package script may clone a second repository in
+        # the step the workflow gives the variable to.
         $repo = New-Repository demo
-        $built = Add-Commit $repo 'second'
-        Add-Commit $repo 'third' | Out-Null
-        $env:_51DEGREES_COMMIT = $built
+        $env:_51DEGREES_COMMIT = Add-Commit $repo 'second'
+        $other = New-Repository other
+        $newest = Add-Commit $other 'newest'
 
-        Invoke-Step | Out-Null
+        Invoke-Step -Name other | Out-Null
 
-        Get-Head | Should -Be $built
+        Get-Head -Name other | Should -Be $newest
     }
 
     It 'moves a submodule to the commit the given commit records' {
@@ -170,6 +178,25 @@ Describe 'clone-repo.ps1' {
 
         Get-Head | Should -Be $built
         Get-Head 'lib' | Should -Be $old
+    }
+
+    It 'removes a submodule that the given commit does not have' {
+        $library = New-Repository lib
+        $repo = New-Repository demo
+        $built = Invoke-Git -C $repo rev-parse HEAD
+        Set-Submodule $repo $library (Invoke-Git -C $library rev-parse HEAD) | Out-Null
+
+        Invoke-Step @{ Commit = $built } | Out-Null
+
+        Get-Head | Should -Be $built
+        Join-Path $script:Work 'demo/lib' | Should -Not -Exist
+        Invoke-Git -C (Join-Path $script:Work 'demo') status --porcelain | Should -BeNullOrEmpty
+    }
+
+    It 'stops when the value is not a commit' {
+        New-Repository demo | Out-Null
+
+        { Invoke-Step @{ Commit = 'not-a-commit' } } | Should -Throw "*'not-a-commit' isn't a commit*"
     }
 
     It 'stops when the branch does not hold the commit' {
@@ -196,14 +223,30 @@ Describe 'the workflows that run nightly-publish.configure.ps1' {
         }
     }
 
-    It 'give that commit to every later step that clones the repository' {
+    It 'give that commit to every later step that clones the repository, in a job that needs Configure' {
         foreach ($workflow in $script:Workflows) {
-            $steps = @(Get-Steps $workflow.FullName | Where-Object { $_ -match $script:CloneScripts })
-            $steps.Count | Should -BeGreaterThan 0 -Because $workflow.Name
-            foreach ($step in $steps) {
-                $step | Should -Match '_51DEGREES_COMMIT: \$\{\{ needs\.Configure\.outputs\.commit \}\}' `
-                    -Because "$($workflow.Name): $(($step -split "`n")[0].Trim())"
+            $found = 0
+            foreach ($job in Get-Jobs $workflow.FullName) {
+                $steps = @(Get-Steps $job | Where-Object { $_ -match $script:CloneScripts })
+                if ($steps.Count -eq 0) { continue }
+                $name = ($job -split "`n")[0].Trim()
+                $job | Should -Match '(?m)^    needs:.*\bConfigure\b' -Because "$($workflow.Name): $name"
+                foreach ($step in $steps) {
+                    $found++
+                    $step | Should -Match '(?m)^ +_51DEGREES_COMMIT: \$\{\{ needs\.Configure\.outputs\.commit \}\}$' `
+                        -Because "$($workflow.Name): ${name}: $(($step -split "`n")[0].Trim())"
+                }
             }
+            $found | Should -BeGreaterThan 0 -Because $workflow.Name
         }
+    }
+
+    It 'have each nightly-publish script pass that commit for the repository it builds, and nothing else' {
+        foreach ($script in 'prebuild', 'build', 'test', 'package', 'compare-performance') {
+            $text = Get-Content -Raw (Join-Path $script:RepoRoot "nightly-publish.$script.ps1")
+            $text | Should -Match '(?m)^\./steps/clone-repo\.ps1 -RepoName \$RepoName .*-Commit \$env:_51DEGREES_COMMIT\r?$' `
+                -Because "nightly-publish.$script.ps1"
+        }
+        Get-Content -Raw $script:Step | Should -Not -Match '_51DEGREES_COMMIT'
     }
 }
