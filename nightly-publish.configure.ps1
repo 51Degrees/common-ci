@@ -22,6 +22,10 @@ Write-Output "::endgroup::"
 
 Write-Output "::group::Clone $RepoName"
 ./steps/clone-repo.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch
+# The commit cloned, which the later jobs of the run check out in place of
+# the newest commit on the branch.
+$Commit = git -C $RepoName rev-parse HEAD
+Write-Output commit=$Commit | Out-File $GitHubOutput -Append
 Write-Output "::endgroup::"
 
 Write-Output "::group::Get Next Package Version"

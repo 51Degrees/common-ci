@@ -51,6 +51,7 @@ jobs:
       language: ${{ steps.configure.outputs.language }}
       options: ${{ steps.configure.outputs.options }}
       version: ${{ steps.configure.outputs.version }}
+      commit: ${{ steps.configure.outputs.commit }}
     steps:
       - name: Checkout Common
         uses: actions/checkout@v6
@@ -121,6 +122,9 @@ jobs:
       - name: PreBuild
         if: ${{ matrix.options.packagerequirement }}
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
         run: |
           $Options = $(ConvertFrom-Json -AsHashtable '${{ toJSON(matrix.options) }}')
@@ -173,6 +177,9 @@ jobs:
 
       - name: Build
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
         run: |
           $Options = @{}
@@ -263,6 +270,9 @@ jobs:
       - name: Test
         if: ${{ success() && matrix.options.packagerequirement }}
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
           # Through env rather than inline, so the branch name is never
           # parsed as PowerShell.
