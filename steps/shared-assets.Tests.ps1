@@ -373,8 +373,8 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
         $script:Action | Should -Match "(?m)^  common-ci-branch:(\r?\n    .*)*\r?\n    default: main\s*$"
     }
 
-    It 'downloads the artifact of that run from common-ci' {
-        $download = $script:Steps['Download the shared assets']
+    It 'downloads the artifact of that run from common-ci, <_>' -ForEach @('Download the shared assets', 'Download the shared assets again') {
+        $download = $script:Steps[$_]
         $download | Should -Match 'uses: actions/download-artifact@'
         $download | Should -Match '(?m)^\s+name: shared-assets\s*$'
         $download | Should -Match '(?m)^\s+path: shared-assets\s*$'
@@ -383,10 +383,19 @@ Describe '<_> restoring the shared copy' -ForEach @('.github/actions/prefetch_as
         $download | Should -Match 'github-token: \$\{\{ inputs\.github-token \}\}'
     }
 
+    It 'downloads it again only when the first download fails, and fails when the second does' {
+        $first = $script:Steps['Download the shared assets']
+        $first | Should -Match '(?m)^\s+id: download\s*$'
+        $first | Should -Match '(?m)^\s+continue-on-error: true\s*$'
+        $again = $script:Steps['Download the shared assets again']
+        $again | Should -Match "(?m)^\s+if: (steps\.source\.outputs\.download != 'true' && )?steps\.download\.outcome == 'failure'\s*$"
+        $again | Should -Not -Match 'continue-on-error'
+    }
+
     # The steps for the cloud service, which run only when it gives the data
     # file license, are left out.
     It 'restores and checks the copy with the encryption key, and downloads and saves nothing else' {
-        $script:Action | Should -Match '(?s)- name: Find the shared assets.*- name: Download the shared assets.*- name: Restore the (shared )?assets'
+        $script:Action | Should -Match '(?s)- name: Find the shared assets.*- name: Download the shared assets\r?\n.*- name: Download the shared assets again.*- name: Restore the (shared )?assets'
         $script:Action | Should -Match 'shared-assets\.ps1" -Restore'
         $shared = @($script:Steps.Values | Where-Object { $_ -notmatch "download == 'true'" }) -join "`n"
         $shared | Should -Not -Match 'actions/cache|fetch-assets\.ps1|distributor\.51degrees\.com'

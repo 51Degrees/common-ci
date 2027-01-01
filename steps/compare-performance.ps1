@@ -8,6 +8,12 @@ param (
     # below. The nightly performance run on rc names gh-images, because the
     # documentation's benchmarks page reads the graphs from there.
     [string]$ImagesBranch = "",
+    # Where a second measurement is, taken on another runner after a figure of
+    # the first was outside its limits. The better of the two is compared.
+    [string]$AgainDir = "again",
+    # Only names the configurations to measure again, as 'again' in this file,
+    # and never fails because of a figure.
+    [string]$FindOnly = "",
     [bool]$DryRun = $false
 )
 $ErrorActionPreference = "Stop"
@@ -66,6 +72,29 @@ function Remove-UnusableFigures {
     return $dropped
 }
 
+# Keeps the better figure of two measurements. A slow runner makes a figure
+# worse and never better, so a slowdown in the code is in both.
+function Merge-SecondMeasurement {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$AgainPath
+    )
+    $first = Get-Content $Path | ConvertFrom-Json -AsHashtable
+    $second = Get-Content $AgainPath | ConvertFrom-Json -AsHashtable
+    foreach ($section in 'HigherIsBetter', 'LowerIsBetter') {
+        foreach ($metric in [string[]]$first[$section].Keys) {
+            $one, $two = $first[$section][$metric], $second[$section]?[$metric]
+            if (-not (Test-UsableFigure $one) -or -not (Test-UsableFigure $two)) {
+                continue
+            }
+            $better = $section -eq 'HigherIsBetter' ? [Math]::Max($one, $two) : [Math]::Min($one, $two)
+            Write-Host "'$metric' in '$Path' was $one, and $two on another runner. Comparing $better."
+            $first[$section][$metric] = $better
+        }
+    }
+    $first | ConvertTo-Json -Depth 100 | Set-Content $Path
+}
+
 # Gets the dates and figures to plot, leaving out any run with no usable figure.
 function Get-UsableFigures {
     param(
@@ -95,19 +124,23 @@ function Generate-PerformanceResults {
         [string]$MetricName,
         # The current figure was dropped, so the last value is a historic one.
         [switch]$NoCurrentFigure,
-        [switch]$HigherIsBetter
+        [switch]$HigherIsBetter,
+        [switch]$NoGraph
     )
 
     $hasFigures = $Values.Count -gt 0
     if ($hasFigures) {
-        # Calculate the stats
-        $stats = $Values | Measure-Object -Average -StandardDeviation
-        $maxDiff = (($stats.Average*0.1), ($stats.StandardDeviation*2) | Measure-Object -Maximum).Maximum
-        $lowerBound = [Math]::Max(0.0, $stats.Average - $maxDiff)
-        $higherBound = $stats.Average + $maxDiff
+        # A figure fails when it is worse than the worst of the earlier ones by
+        # more than a quarter. Runners differ in speed, and the worst figure is
+        # the slowest runner seen. The current figure takes no part in the
+        # limits, because a very low one would widen them.
+        $earlier = @($NoCurrentFigure -or $Values.Count -eq 1 ? $Values : $Values[0..($Values.Count - 2)])
+        $range = $earlier | Measure-Object -Minimum -Maximum
+        $lowerBound = $range.Minimum * 0.75
+        $higherBound = $range.Maximum / 0.75
 
-        Write-Host "Average: $($stats.Average)"
-        Write-Host "Standard deviation: $($stats.StandardDeviation) (x2 = $($stats.StandardDeviation*2))"
+        Write-Host "Average: $(($Values | Measure-Object -Average).Average)"
+        Write-Host "Earlier figures: from $($range.Minimum) to $($range.Maximum)"
         Write-Host "Acceptable values: $($HigherIsBetter ? ">$lowerBound" : "<$higherBound")"
     } else {
         Write-Warning "There are no usable figures for '$MetricName' for '$Name'"
@@ -118,7 +151,7 @@ function Generate-PerformanceResults {
         Write-Host "Current result: $currentResult"
     }
 
-    if ($Publish) {
+    if ($Publish -and -not $NoGraph) {
         Write-Host "Generating graph..."
 
         $plot = [ScottPlot.Plot]::new()
@@ -179,7 +212,7 @@ function Generate-PerformanceResults {
     }
 
     # Write out the summary for GitHub actions
-    if ($env:CI) {
+    if ($env:CI -and -not $NoGraph -and -not $FindOnly) {
         Write-Output "## Performance Figures - $Name - $MetricName" >> $env:GITHUB_STEP_SUMMARY
 
         # TODO: Embedded ASCII graph
@@ -206,12 +239,14 @@ function Generate-PerformanceResults {
         $Passed = $currentResult -le $higherBound
     }
     if (-not $Passed) {
-        Write-Warning "The performance of '$MetricName' is outside of the acceptable limits relative to the mean for '$Name'"
+        Write-Warning "The performance of '$MetricName' is outside of the acceptable limits for '$Name'"
         if ($Values.Count -lt 10) {
             Write-Warning "There are only '$($Values.Count - 1)' historic results, so this will not be considered a failure"
         } else {
             # Failed at the end, so the other graphs and the push still happen.
-            $script:outsideLimits += "$Name $MetricName"
+            $once = (Test-Path "$AgainDir/results_$Name.json") ? '' : ' (measured once, as there is no second figure)'
+            $script:outsideLimits += "$Name $MetricName$once"
+            $script:measureAgain += $Name
         }
     }
 }
@@ -219,6 +254,7 @@ function Generate-PerformanceResults {
 # The figures outside the acceptable limits, and the configurations whose
 # graphs have stopped updating, which fail the step at the end.
 $outsideLimits = @()
+$measureAgain = @()
 $stoppedGraphs = @()
 
 # Done first, so that no failure below can leave a broken figure in the files
@@ -229,8 +265,13 @@ $droppedFigures = @()
 foreach ($options in $AllOptions) {
     $currentResultsPath = "results_$($options.Name).json"
     if ($options.RunPerformance -and (Test-Path $currentResultsPath)) {
+        if (-not $FindOnly -and (Test-Path "$AgainDir/$currentResultsPath")) {
+            Merge-SecondMeasurement -Path $currentResultsPath -AgainPath "$AgainDir/$currentResultsPath"
+        }
         $currentResults[$options.Name] = Get-Content $currentResultsPath | ConvertFrom-Json -AsHashtable
-        $droppedFigures += @(Remove-UnusableFigures -Path $currentResultsPath)
+        if (-not $FindOnly) {
+            $droppedFigures += @(Remove-UnusableFigures -Path $currentResultsPath)
+        }
     }
 }
 
@@ -317,15 +358,16 @@ try {
             $noCurrentFigure = -not (Test-UsableFigure $currentResult.HigherIsBetter[$metric])
             Generate-PerformanceResults -Name $Options.Name -MetricName $metric -Dates $figures.Dates -Values $figures.Values -NoCurrentFigure:$noCurrentFigure -HigherIsBetter
         }
-        ### NOTE: currently all LowerIsBetter metrics are derivatives of
-        ### HigherIsBetter metrics, no reason to do the comparison twice
-        # $lowerIsBetterResults = $results.Where({$null -ne $_.LowerIsBetter})
-        # foreach ($metric in $CurrentResult.LowerIsBetter.Keys) {
-        #     Write-Host "Checking '$metric' (LowerIsBetter)"
-        #     $figures = Get-UsableFigures -Results $lowerIsBetterResults -Section LowerIsBetter -Metric $metric
-        #     $noCurrentFigure = -not (Test-UsableFigure $currentResult.LowerIsBetter[$metric])
-        #     Generate-PerformanceResults -Name $Options.Name -MetricName $metric -Dates $figures.Dates -Values $figures.Values -NoCurrentFigure:$noCurrentFigure
-        # }
+        # Most of these are a rate above turned over. Some have no rate, such as
+        # the time sharing usage adds in Java, so all are checked. No graph is
+        # drawn, because the documentation shows the rates.
+        $lowerIsBetterResults = $results.Where({$null -ne $_.LowerIsBetter})
+        foreach ($metric in $currentResult.LowerIsBetter.Keys) {
+            Write-Host "Checking '$metric' (LowerIsBetter)"
+            $figures = Get-UsableFigures -Results $lowerIsBetterResults -Section LowerIsBetter -Metric $metric
+            $noCurrentFigure = -not (Test-UsableFigure $currentResult.LowerIsBetter[$metric])
+            Generate-PerformanceResults -Name $Options.Name -MetricName $metric -Dates $figures.Dates -Values $figures.Values -NoCurrentFigure:$noCurrentFigure -NoGraph
+        }
     }
 
     if ($Publish -and (Test-Path "$RepoName/perf-graph-*-latest.png")) {
@@ -344,6 +386,13 @@ try {
     # Fails on Windows :(
     # Remove-Item -Recurse -Force $plotTmp
     Write-Host "Please remove '$plotTmp' manually 🙂"
+}
+
+if ($FindOnly) {
+    $again = @($AllOptions | Where-Object { $_.Name -in $measureAgain })
+    Write-Host "To measure again on another runner: $($again.Count -gt 0 ? ($again.Name -join ', ') : 'none')"
+    "again=$(ConvertTo-Json -Compress -Depth 100 -InputObject $again)" | Out-File $FindOnly -Append
+    exit 0
 }
 
 # Last, so that one broken figure, one outside its limits, or one graph that

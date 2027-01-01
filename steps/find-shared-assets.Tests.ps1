@@ -165,6 +165,31 @@ Describe 'find-shared-assets.ps1' {
         $script:Test.Urls.Count | Should -Be 3
     }
 
+    It 'asks again when <_>, and gives the run' -ForEach @(
+        'dial tcp 192.0.2.1:443: i/o timeout'
+        'net/http: TLS handshake timeout'
+        'read: connection reset by peer'
+        'read tcp 192.0.2.2:50000->192.0.2.1:443: wsarecv: An existing connection was forcibly closed by the remote host.'
+        'write tcp 192.0.2.2:50000->192.0.2.1:443: write: broken pipe'
+        'EOF'
+        'unexpected EOF'
+        'dial tcp: lookup api.github.com: no such host'
+        'error connecting to api.github.com'
+    ) {
+        $script:Test.Polls = @(, @(New-Run 3 1))
+        $script:Test.Artifacts = @{ 3 = @{ name = 'shared-assets'; expired = $false } }
+        $script:Test.Failures = @("Get `"https://api.github.com/runs?per_page=20`": $_")
+        Invoke-Step | Should -Be '3'
+        $script:Test.Urls.Count | Should -Be 3
+    }
+
+    It 'stops after ApiAttempts failed connections, naming the error' {
+        $script:Test.Polls = @(, @(New-Run 3 1))
+        $script:Test.Failures = @(1..3 | ForEach-Object { 'dial tcp 192.0.2.1:443: i/o timeout' })
+        { Invoke-Step @{ ApiAttempts = 3 } } | Should -Throw -ExpectedMessage '*i/o timeout*'
+        $script:Test.Urls.Count | Should -Be 3
+    }
+
     It 'stops at once on an error that is not a server error' {
         $script:Test.Polls = @(, @(New-Run 3 1))
         $script:Test.Failures = @('gh: Not Found (HTTP 404)', 'gh: Not Found (HTTP 404)')

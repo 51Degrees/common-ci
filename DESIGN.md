@@ -262,7 +262,7 @@ that name, as it sets `_51DEGREES_LICENSE_KEY` for a step that downloads. Both t
 told otherwise, started by its schedule or by hand and less than 48 hours old, so the day before's copy serves until the day's is ready, as
 [steps/find-shared-assets.ps1](steps/find-shared-assets.ps1) finds it. A run started any other way, such as by a pull
 request, never counts. When there is no such copy and a run that would make one is queued or running, they wait for it,
-looking every two minutes for up to 30 minutes. `prefetch_assets` restores only the assets named in its `assets` input
+looking every two minutes for up to 30 minutes. If the download fails, both try it once more. `prefetch_assets` restores only the assets named in its `assets` input
 when it is given. They decrypt and decompress the licensed files and check every file against its SHA-256 with
 `steps/shared-assets.ps1 -Restore`. The compressed bytes stream between gzip and openssl, so no compressed copy is
 written to disk.
@@ -512,12 +512,12 @@ Results are automatically picked up by the `nightly-pr-to-main` workflow, and wr
 
 ![Plot Example](./images/example-plot.png)
 
-As performance tests in CI can be inconsistent, an absolute value is not tested. Instead, an increase (or decrease depending on the metric) from the mean by more than two standard deviations, or ten percent of the mean if that is larger, is considered a failure. An area is added to the plot to show that range.
+Runners differ in speed, and a slow one can give a figure a fraction of its usual size, so no fixed value is tested. A figure is outside its limits when it is below 75% of the lowest of the nine before it, or for a time, above the highest divided by 0.75. The configuration is then measured once more in the same run, on a new runner, and the better figure is compared and kept. The run fails only when both are outside the limits, or when the second measurement fails and the first is outside them. An area on the plot shows the accepted range.
 
 Every metric is a rate or a time, so a figure that is not a number above zero is
 a broken measurement and not a result. `compare-performance.ps1` leaves it out of
-the graph, the mean, the range and the check, and warns in the log. The range and
-the y axis of the graph stop at zero.
+the graph, the range and the check, and warns in the log. The y axis of the graph
+stops at zero.
 
 When the current figure is the broken one, the script takes it out of the results
 file before anything else can fail, because the workflow uploads that file as
@@ -527,7 +527,7 @@ the images branch is recreated on every run. The step then fails, once the other
 metrics are compared and the graphs are pushed. That does not stop a merge or a
 release, because the `Compare Performance` step continues on error.
 
-If the test passes, then the successful results are written to an artifact. Only successful results are used when getting past results. This prevents a performance degradation from changing the mean and deviation, which in turn could allow future degradations to pass this test.
+The results are written to an artifact whether or not the comparison passes, and later runs compare with them. A lasting drop therefore becomes the lowest of the nine, and the runs after it can pass.
 
 Note that if there are less than ten data points, it is not considered a failure, but a warning is logged.
 

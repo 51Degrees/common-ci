@@ -23,6 +23,8 @@ The repository must be clones before calling this.
 
 Clones the repo by name into the working directory. Optionally, a branch name can be provided.
 
+`-Commit` checks out that commit instead of the newest one on the branch, and stops if the branch doesn't hold it. The `nightly-publish.*.ps1` scripts pass the commit their workflow's Configure job cloned, so every job of a run builds and tests the same commit.
+
 All repos are assumed to be in the 51Degrees organization. For example the name `"common-ci"` would be cloned from the URL `https://github.com/51degrees/common-ci`.
 
 ## Commit Changes
@@ -50,6 +52,10 @@ Exits with a non-zero code when a metric is outside its accepted range, when a
 results file can't be read, when the graphs can't be published, or when a
 configuration that produced results on earlier runs produced none. A configuration
 that has never produced results gets a warning annotation and is skipped.
+
+With `-FindOnly` it never fails for a figure. It writes the configurations to
+measure again to the file given. `-AgainDir` is the folder with the second
+measurement, and the better of the two figures is compared.
 
 For a more in depth description of this, see [Performance Tests](/DESIGN.md#performance-tests)
 
