@@ -64,6 +64,7 @@ jobs:
       prebuildoptions: ${{ steps.configure.outputs.prebuildoptions }}
       runperformance: ${{ steps.configure.outputs.runperformance }}
       version: ${{ steps.configure.outputs.version }}
+      commit: ${{ steps.configure.outputs.commit }}
     steps:
       - name: Checkout Common
         uses: actions/checkout@v6
@@ -137,6 +138,9 @@ jobs:
       - name: PreBuild
         if: ${{ matrix.options.packagerequirement }}
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
         run: |
           $Options = $(ConvertFrom-Json -AsHashtable '${{ toJSON(matrix.options) }}')
@@ -190,6 +194,9 @@ jobs:
 
       - name: Build
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
         run: |
           $Options = @{}
@@ -281,6 +288,9 @@ jobs:
       - name: Test
         if: ${{ success() && matrix.options.packagerequirement }}
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
           # Through env rather than inline, so the branch name is never
           # parsed as PowerShell.
@@ -354,6 +364,9 @@ jobs:
         id: compare
         continue-on-error: true
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           CI_ACCESS_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
           _51DEGREES_BRANCH: ${{ inputs.branch != '' && inputs.branch || github.ref_name }}
           # rc's graphs are the ones the documentation shows.

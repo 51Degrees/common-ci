@@ -16,7 +16,10 @@ Write-Host "::group::Configure Git"
 Write-Host "::endgroup::"
 
 Write-Host "::group::Clone $RepoName"
-./steps/clone-repo.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch
+# The commit the Configure job cloned, which the workflow gives this step
+# as _51DEGREES_COMMIT. Only this clone takes it: a repository script may
+# clone another repository, which doesn't hold that commit.
+./steps/clone-repo.ps1 -RepoName $RepoName -OrgName $OrgName -Branch $Branch -Commit $env:_51DEGREES_COMMIT
 Write-Host "::endgroup::"
 
 

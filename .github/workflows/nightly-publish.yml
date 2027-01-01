@@ -58,6 +58,9 @@ on:
       version:
         description: 'The version to publish.'
         value: ${{ jobs.Configure.outputs.version }}
+      commit:
+        description: 'The commit the run built and tested, which a caller that packages in a job of its own passes to nightly-publish.package.ps1 as _51DEGREES_COMMIT.'
+        value: ${{ jobs.Configure.outputs.commit }}
 
 defaults:
   run:
@@ -71,6 +74,7 @@ jobs:
       options: ${{ steps.configure.outputs.options }}
       runperformance: ${{ steps.configure.outputs.runperformance }}
       version: ${{ steps.configure.outputs.version }}
+      commit: ${{ steps.configure.outputs.commit }}
       update_required: ${{ steps.configure.outputs.update_required }}
     steps:
       - name: Checkout Common
@@ -179,6 +183,10 @@ jobs:
 
       - name: PreBuild
         if: ${{ matrix.options.packagerequirement }}
+        env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
         run: |
           $DryRun = [bool]::Parse( "${{ inputs.dryrun }}" )
           $Options = $(ConvertFrom-Json -AsHashtable '${{ toJSON(matrix.options) }}')
@@ -228,6 +236,10 @@ jobs:
         run: ./steps/export-secrets.ps1 -Secrets $env:_51DEGREES_SECRETS -Vars $env:_51DEGREES_VARS -Sign -Language '${{ needs.Configure.outputs.language }}'
 
       - name: Build
+        env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
         run: |
           $DryRun = [bool]::Parse( "${{ inputs.dryrun }}" )
           $Options = @{}
@@ -318,6 +330,9 @@ jobs:
       - name: Test
         if: ${{ success() && matrix.options.packagerequirement }}
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
 
           # Through env rather than inline, so the branch name is never
           # parsed as PowerShell.
@@ -390,6 +405,9 @@ jobs:
         id: compare
         continue-on-error: true
         env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
           CI_ACCESS_TOKEN: ${{ secrets.CI_ACCESS_TOKEN }}
         run: |
           ./nightly-publish.compare-performance.ps1 `
@@ -461,6 +479,10 @@ jobs:
 
       - name: Package
         if: ${{ success() }}
+        env:
+          # The commit the Configure job cloned, so every job of the run
+          # builds or tests that one commit.
+          _51DEGREES_COMMIT: ${{ needs.Configure.outputs.commit }}
         run: |
           $DryRun = [bool]::Parse( "${{ inputs.dryrun }}" )
           $Options = @{}
