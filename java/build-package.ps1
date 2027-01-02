@@ -23,12 +23,13 @@ foreach ($name in 'JAVA_KEY_PGP_FILE', 'JAVA_GPG_KEY_PASSPHRASE',
 }
 
 $packagePath = New-Item -ItemType directory -Force -Path package
-$mvnLocalRepo = mvn help:evaluate -Dexpression="settings.localRepository" -q -DforceStdout
 $mvnSettings = "$PWD/java/settings.xml"
 
 Write-Host "Entering '$RepoName'"
 Push-Location $RepoName
 try {
+    $mvnLocalRepo = & "$PSScriptRoot/get-maven-local-repository.ps1"
+
     foreach ($versionPath in $VersionPaths) {
         Write-Host "Setting package version to '$Version' in '$versionPath'"
         Push-Location $versionPath
