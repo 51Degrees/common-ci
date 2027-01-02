@@ -54,12 +54,14 @@ try {
     Write-Output $env:JAVA_GPG_KEY_PASSPHRASE | gpg --import --batch --yes --passphrase-fd 0 $pgpFile
     gpg --list-keys
 
+    $signedIn = $false
     try {
         az login --service-principal --allow-no-subscriptions `
             --username $env:CODE_SIGNING_KEY_VAULT_CLIENT_ID `
             --password $env:CODE_SIGNING_KEY_VAULT_CLIENT_SECRET `
             --tenant $env:CODE_SIGNING_KEY_VAULT_TENANT_ID `
 
+        $signedIn = $true
         $vaultAccessToken = (az account get-access-token --resource "https://vault.azure.net" --tenant $env:CODE_SIGNING_KEY_VAULT_TENANT_ID | ConvertFrom-Json).accessToken
 
         Write-Host "Deploying '$Name' locally"
@@ -78,7 +80,11 @@ try {
             "-DkeyvaultAccessToken=$vaultAccessToken" `
             "-DskipPublishing=true"
     } finally {
-        az logout
+        # Only a sign-in that worked is signed out of, so that a sign-in that
+        # failed is reported with its own error.
+        if ($signedIn) {
+            az logout
+        }
     }
 
     Write-Host "Maven local 51d repo contents:"
